@@ -20,7 +20,7 @@ def main():
     giga = packs / "gigaam-ru"
     if (giga / "model.onnx").is_file():
         recognizer = sherpa_onnx.OfflineRecognizer.from_nemo_ctc(
-            model=str(giga / "model.onnx"), tokens=str(giga / "tokens.txt"), num_threads=4)
+            model=str(giga / "model.onnx"), tokens=str(giga / "tokens.txt"), num_threads=4, feature_dim=64)
     for voice in sorted(packs.glob("piper-ru-*")):
         config = sherpa_onnx.OfflineTtsConfig(
             model=sherpa_onnx.OfflineTtsModelConfig(

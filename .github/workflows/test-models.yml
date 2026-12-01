@@ -158,8 +158,9 @@ jobs:
           done
           echo "GigaAM candidates:"
           gh release view asr-models --repo k2-fsa/sherpa-onnx --json assets -q '.assets[].name' | grep -i 'giga' | tee giga.txt
-          pick=$(grep -i 'ctc' giga.txt | grep -i 'v3' | grep -v -i 'punct\|rnnt\|e2e' | head -1)
-          [ -n "$pick" ] || pick=$(grep -i 'ctc' giga.txt | grep -v -i 'v3' | head -1)
+          pick=$(grep -i 'nemo-ctc' giga.txt | grep -i 'v3' | grep -v -i 'punct\|rnnt\|e2e' | head -1)
+          [ -n "$pick" ] || pick=$(grep -i 'nemo-ctc' giga.txt | grep -i 'v2' | head -1)
+          [ -n "$pick" ] || pick=$(grep -i 'ctc' giga.txt | head -1)
           echo "Using $pick"
           gh release download asr-models --repo k2-fsa/sherpa-onnx --pattern "$pick"
           tar xjf "$pick"
