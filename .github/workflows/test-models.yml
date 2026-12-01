@@ -80,8 +80,9 @@ jobs:
       - name: Export NLLB-200 distilled 1.3B to ONNX
         if: steps.skip.outputs.skip != 'true'
         run: |
-          optimum-cli export onnx --model facebook/nllb-200-distilled-1.3B --task text2text-generation-with-past /mnt/work/export
-          rm -f /mnt/work/export/decoder_model.onnx* /mnt/work/export/decoder_with_past_model.onnx*
+          # Merging the two fp32 decoders exceeds protobuf's 2 GB limit; build_nllb_large.py merges them after INT8.
+          optimum-cli export onnx --model facebook/nllb-200-distilled-1.3B --task text2text-generation-with-past \
+            --no-post-process /mnt/work/export
           rm -rf ~/.cache/huggingface
           ls -la /mnt/work/export; df -h /mnt
       - name: Quantize and convert to the app's layout

@@ -9,7 +9,8 @@ The app (Nllb.kt) expects, in one folder:
 Weights are quantized to INT8 like the built-in 600M model. The output layer multiplies the INT8
 vocabulary matrix directly (MatMulInteger) instead of dequantizing it on every step.
 
-    optimum-cli export onnx --model facebook/nllb-200-distilled-1.3B --task text2text-generation-with-past export/
+    optimum-cli export onnx --model facebook/nllb-200-distilled-1.3B --task text2text-generation-with-past \
+        --no-post-process export/
     python tools/variants/build_nllb_large.py export/ out/nllb-1.3b
 """
 import json
@@ -162,8 +163,20 @@ def main():
     print("Quantizing the encoder", flush=True)
     quantize(export / "encoder_model.onnx", out / "encoder.onnx")
 
-    print("Quantizing the merged decoder", flush=True)
-    quantize(export / "decoder_model_merged.onnx", work / "decoder-int8.onnx")
+    merged = export / "decoder_model_merged.onnx"
+    if merged.is_file():
+        print("Quantizing the merged decoder", flush=True)
+        quantize(merged, work / "decoder-int8.onnx")
+    else:
+        # The 1.3B decoders exceed protobuf's 2 GB limit together, so Optimum cannot merge them
+        # (export with --no-post-process). Quantize each one first, then merge the INT8 graphs.
+        from optimum.onnx import merge_decoders
+        print("Quantizing the decoders", flush=True)
+        quantize(export / "decoder_model.onnx", work / "decoder-first-int8.onnx")
+        quantize(export / "decoder_with_past_model.onnx", work / "decoder-past-int8.onnx")
+        print("Merging the INT8 decoders", flush=True)
+        merge_decoders(str(work / "decoder-first-int8.onnx"), str(work / "decoder-past-int8.onnx"),
+                       save_path=str(work / "decoder-int8.onnx"), strict=False)
     model = onnx.load(str(work / "decoder-int8.onnx"))
     changed = int8_output_layer(model)
     print(f"INT8 output layer in {changed} graph(s)", flush=True)
