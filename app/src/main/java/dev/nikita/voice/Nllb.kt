@@ -76,7 +76,9 @@ class Nllb(private val directory: File) {
                             var first = ""
                             for (candidate in alternatives) {
                                 val pieces = candidate.filter { it in 4L..pieceCount }.map { (it - 1L).toInt() }.toIntArray()
+                                // The 1.3B model sometimes emits a space before punctuation ("утро . Как").
                                 val decoded = NativeSentencePiece.decode(tokenizer, pieces).trim()
+                                    .replace(SPACE_BEFORE_PUNCTUATION, "$1")
                                 if (decoded.isEmpty()) continue
                                 if (first.isEmpty()) first = decoded
                                 if (ShonaTranslationText.preserves(source, decoded) && ShonaTranslationText.numbers(decoded) == numbers) {
@@ -391,6 +393,7 @@ class Nllb(private val directory: File) {
     private companion object {
         val SENTENCE_END = Regex("""[.!?…]+[»”"')\]]*(?=\s|$)""")
         val LAST_WORD = Regex("""\p{L}+$""")
+        val SPACE_BEFORE_PUNCTUATION = Regex("""\s+([.,!?;:…»)])""")
         val ABBREVIATIONS = setOf("г", "гг", "ул", "д", "стр", "ред", "подп", "пп", "абз", "прил", "ч", "проф",
             "им", "см", "рис", "руб", "тыс", "млн", "млрд", "т", "е", "н", "др", "пр", "п", "ст", "mr", "mrs", "dr")
         const val ENGLISH = "eng"
