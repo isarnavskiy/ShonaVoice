@@ -20,6 +20,15 @@ class Nllb(modelRoot: File) {
         require(text.isNotBlank()) { "Нет текста для перевода." }
         require(text.codePointCount(0, text.length) <= 2000) { "Текст превышает 2000 символов." }
         if (text.codePoints().noneMatch { Character.isLetter(it) }) return text.trim()
+        // NLLB learned mostly from pairs with English, and Shona to English is its strongest direction.
+        // On everyday phrases in recognizer form, Shona to Russian via English scored chrF 62.5 against
+        // 57 for the direct pair, and lost fewer words in run-on speech. Russian to Shona gained nothing.
+        if (src == "sna" && dst == "rus") return direct(direct(text, "sna", ENGLISH, beam), ENGLISH, "rus", beam)
+        return direct(text, src, dst, beam)
+    }
+
+    private fun direct(text: String, src: String, dst: String, beam: Boolean): String {
+        if (text.codePoints().noneMatch { Character.isLetter(it) }) return text.trim()
         val chunks = splitText(text)
         require(chunks.isNotEmpty()) { "Текст не содержит слов для перевода." }
         // Prepare fallback fragments only for sentences containing a link, code or other exact literal.
@@ -49,7 +58,7 @@ class Nllb(modelRoot: File) {
             session(File(directory, "encoder.onnx")) { encoder ->
                 for ((source, pieces) in jobs) {
                     checkRunning()
-                    if (source.any { it.isLetter() }) encoded[source] = encode(encoder, pieces, config.getLong(src))
+                    if (source.any { it.isLetter() }) encoded[source] = encode(encoder, pieces, language(config, src))
                     else translations[source] = source
                 }
             }
@@ -58,7 +67,7 @@ class Nllb(modelRoot: File) {
                 run {
                     ModelCache.use(SELECTOR_KEY, SELECTOR_BYTES, ::openSelector) { selector ->
                         fun predict(source: String): String = translations.getOrPut(source) {
-                            val alternatives = generate(decoder, selector, encoded.getValue(source), config.getLong(dst), pieceCount, preferBeam)
+                            val alternatives = generate(decoder, selector, encoded.getValue(source), language(config, dst), pieceCount, preferBeam)
                             val numbers = ShonaTranslationText.numbers(source)
                             var first = ""
                             for (candidate in alternatives) {
@@ -97,6 +106,10 @@ class Nllb(modelRoot: File) {
             encoded.values.forEach { it.close() }
         }
     }
+
+    /** The packaged config names Russian and Shona; English is NLLB's eng_Latn token. */
+    private fun language(config: JSONObject, code: String): Long =
+        if (code == ENGLISH) config.optLong(ENGLISH, ENGLISH_TOKEN) else config.getLong(code)
 
     private data class Chunk(val paragraph: Int, val text: String, val pieces: IntArray)
 
@@ -376,6 +389,8 @@ class Nllb(modelRoot: File) {
         val LAST_WORD = Regex("""\p{L}+$""")
         val ABBREVIATIONS = setOf("г", "гг", "ул", "д", "стр", "ред", "подп", "пп", "абз", "прил", "ч", "проф",
             "им", "см", "рис", "руб", "тыс", "млн", "млрд", "т", "е", "н", "др", "пр", "п", "ст", "mr", "mrs", "dr")
+        const val ENGLISH = "eng"
+        const val ENGLISH_TOKEN = 256047L
         const val EOS = 2L
         const val BEAMS = 3
         const val SOURCE_BUDGET = 192

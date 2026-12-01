@@ -482,21 +482,17 @@ class MainActivity : Activity() {
                 }
                 val recognized = SystemClock.elapsedRealtime()
                 if (texts.isEmpty() || op.cancelled) return@execute
-                // Translate a few phrases at a time: long unpunctuated input makes the translator skip words.
-                val units = mutableListOf<String>()
-                for (text in texts) {
-                    val last = units.lastOrNull()
-                    if (last != null && wordCount(last) + wordCount(text) <= 18) units[units.lastIndex] = "$last $text"
-                    else units.add(text)
-                }
+                // The recognizer gives no punctuation. Each phrase ends at a pause, so it becomes a sentence:
+                // run-on input makes the translator merge or skip whole phrases.
+                val sentences = texts.map(::sentence)
                 val translator = Nllb(path)
                 val parts = mutableListOf<String>()
-                for (unit in units) {
+                for (sentence in sentences) {
                     if (op.cancelled) return@execute
-                    parts.add(translator.translate(unit, src, dst, beam = !fastTranslation).trim())
+                    parts.add(translator.translate(sentence, src, dst, beam = !fastTranslation).trim())
                 }
                 val translation = parts.joinToString(" ")
-                val text = texts.joinToString(" ")
+                val text = sentences.joinToString(" ")
                 val done = SystemClock.elapsedRealtime()
                 val at = System.currentTimeMillis()
                 journal.add(at, code(src), code(dst), text, translation, "live")
@@ -519,7 +515,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun wordCount(text: String) = text.split(' ').count { it.isNotBlank() }
+    /** A recognized phrase as a sentence: capital first letter and a final period. */
+    private fun sentence(text: String): String {
+        val trimmed = text.trim().replaceFirstChar { it.uppercase() }
+        return if (trimmed.isEmpty() || trimmed.last() in ".!?…") trimmed else "$trimmed."
+    }
 
     private fun code(lang: String) = if (lang == "rus") "ru" else "sn"
 
