@@ -63,6 +63,8 @@ jobs:
           sudo docker image prune --all --force || true
           sudo swapoff -a || true
           sudo fallocate -l 24G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile && sudo swapon /mnt/swapfile
+          sudo mkdir -p /mnt/export /mnt/out && sudo chown -R "$USER" /mnt/export /mnt/out
+          rmdir /mnt/export
           free -g; df -h / /mnt
       - uses: actions/setup-python@v5
         if: steps.skip.outputs.skip != 'true'
