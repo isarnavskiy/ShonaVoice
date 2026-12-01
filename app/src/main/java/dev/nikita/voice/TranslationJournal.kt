@@ -13,10 +13,12 @@ import java.util.Locale
  */
 internal class TranslationJournal(private val file: File) {
     @Synchronized
-    fun add(at: Long, from: String, to: String, source: String, translation: String, mode: String) {
+    fun add(at: Long, from: String, to: String, source: String, translation: String, mode: String, variant: String = "") {
         if (source.isBlank() || translation.isBlank()) return
         val entry = JSONObject().put("at", at).put("from", from).put("to", to)
             .put("source", source.take(4000)).put("translation", translation.take(8000)).put("mode", mode)
+        // Which model and route produced the translation, when comparing variants.
+        if (variant.isNotBlank()) entry.put("variant", variant.take(200))
         file.parentFile?.mkdirs()
         file.appendText(entry.toString() + "\n")
     }
@@ -49,7 +51,8 @@ internal class TranslationJournal(private val file: File) {
             val e = entries.getJSONObject(i)
             out.append(time.format(Date(e.optLong("at")))).append(" · ")
                 .append(language(e.optString("from"))).append(" → ").append(language(e.optString("to")))
-                .append(" · ").append(mode(e.optString("mode"))).append('\n')
+                .append(" · ").append(mode(e.optString("mode")))
+                .append(e.optString("variant").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "").append('\n')
                 .append(e.optString("source")).append('\n')
                 .append(e.optString("translation")).append("\n\n")
         }

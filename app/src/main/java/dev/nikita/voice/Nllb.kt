@@ -9,13 +9,17 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.util.Locale
 
-class Nllb(modelRoot: File) {
-    private val directory = File(modelRoot, "nllb")
+/** [directory] holds encoder.onnx, decoder.onnx, config.json and the tokenizer: the built-in 600M model or a downloaded one. */
+class Nllb(private val directory: File) {
     private val environment = OrtEnvironment.getEnvironment()
     private val tokenizer = File(directory, "sentencepiece.bpe.model").absolutePath
 
-    /** [beam] compares three continuations into Shona. Without it every direction decodes one, which is faster. */
-    fun translate(text: String, src: String, dst: String, beam: Boolean = true): String {
+    /**
+     * [beam] compares three continuations into Shona. Without it every direction decodes one, which is faster.
+     * [viaEnglish] translates into English first and then into the target language.
+     */
+    fun translate(text: String, src: String, dst: String, beam: Boolean = true,
+                  viaEnglish: Boolean = src == "sna" && dst == "rus"): String {
         require(setOf(src, dst) == setOf("rus", "sna")) { "Неизвестное направление перевода." }
         require(text.isNotBlank()) { "Нет текста для перевода." }
         require(text.codePointCount(0, text.length) <= 2000) { "Текст превышает 2000 символов." }
@@ -23,7 +27,7 @@ class Nllb(modelRoot: File) {
         // NLLB learned mostly from pairs with English, and Shona to English is its strongest direction.
         // On everyday phrases in recognizer form, Shona to Russian via English scored chrF 62.5 against
         // 57 for the direct pair, and lost fewer words in run-on speech. Russian to Shona gained nothing.
-        if (src == "sna" && dst == "rus") return direct(direct(text, "sna", ENGLISH, beam), ENGLISH, "rus", beam)
+        if (viaEnglish) return direct(direct(text, src, ENGLISH, beam), ENGLISH, dst, beam)
         return direct(text, src, dst, beam)
     }
 
