@@ -72,9 +72,11 @@ jobs:
       - name: Install the exporter
         if: steps.skip.outputs.skip != 'true'
         run: |
-          pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch==2.5.1
-          pip install --quiet "transformers==4.46.3" "optimum[exporters]==1.23.3" "onnx==1.17.0" "onnxruntime==1.22.0" \
+          # One resolver run with torch pinned: a later install must not upgrade it (newer torch needs onnxscript).
+          pip install --quiet --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.5.1+cpu" \
+            "transformers==4.46.3" "optimum[exporters]==1.23.3" "onnx==1.17.0" "onnxruntime==1.22.0" \
             "accelerate==1.1.1" sentencepiece sacrebleu "numpy<2"
+          python -c "import torch, optimum, onnx; print(torch.__version__, onnx.__version__)"
       - name: Export NLLB-200 distilled 1.3B to ONNX
         if: steps.skip.outputs.skip != 'true'
         run: |
