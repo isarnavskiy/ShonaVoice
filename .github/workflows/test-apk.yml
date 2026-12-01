@@ -1,12 +1,12 @@
 name: Test APK
 
 # Builds an installable test APK with all offline models and publishes it on the
-# "test-build" pre-release. The test app ("Shona Voice Test", dev.nikita.voice.offline.test)
+# "test-build" pre-release (from main) or "test-variants" (from the variants branch). The test app ("Shona Voice Test", dev.nikita.voice.offline.test)
 # installs next to the release app, so its favorites and settings are not touched.
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, claude/project-thread-s7hxv5]
     paths:
       - 'app/**'
       - 'tools/release-pack.json'
@@ -20,7 +20,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: test-apk
+  group: test-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -57,11 +57,16 @@ jobs:
           rm -rf "$RUNNER_TEMP/source"
           df -h /
 
+      - name: Fetch sherpa-onnx for Piper voices and GigaAM (test build only)
+        run: tools/variants/fetch_sherpa.sh
+
       - name: Build test APK
         run: ./gradlew --no-daemon :app:assembleDebug
 
-      - name: Publish on the test-build pre-release
+      - name: Publish on the test pre-release
         run: |
+          TAG=test-build
+          [ "$GITHUB_REF_NAME" = "main" ] || TAG=test-variants
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           NAME="ShonaVoice-Test.apk"
           mv app/build/outputs/apk/debug/app-debug.apk "$NAME"
@@ -72,6 +77,6 @@ jobs:
 
           SHA-256: \`$SHA\`"
           # Recreate the release so its tag always points at the commit the APK was built from.
-          gh release delete test-build --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
-          gh release create test-build "$NAME" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$TAG" "$NAME" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
             --title "Тестовая сборка $VERSION" --notes "$NOTES" --target "$GITHUB_SHA"

@@ -45,6 +45,9 @@ internal class DeviceBridge(private val activity: MainActivity) {
         activity.runOnUiThread { activity.live(id, from, to) }
     @JavascriptInterface fun journalAdd(from: String, to: String, source: String, translation: String, mode: String) =
         activity.journal.add(System.currentTimeMillis(), from, to, source, translation, mode)
+    @JavascriptInterface fun journalAddVariant(from: String, to: String, source: String, translation: String, mode: String,
+                                               variant: String) =
+        activity.journal.add(System.currentTimeMillis(), from, to, source, translation, mode, variant)
     @JavascriptInterface fun journalRead(): String = activity.journal.read().toString()
     @JavascriptInterface fun journalClear() = activity.journal.clear()
     @JavascriptInterface fun journalExport(): String = activity.exportJournal()
@@ -52,6 +55,13 @@ internal class DeviceBridge(private val activity: MainActivity) {
     @JavascriptInterface fun setFastTranslation(enabled: Boolean) { MainActivity.fastTranslation = enabled }
     @JavascriptInterface fun prepare(from: String, to: String, voiceId: String) =
         activity.runOnUiThread { activity.prepare(from, to, voiceId) }
+    // Comparing models and routes (test build).
+    @JavascriptInterface fun setVariants(json: String) = runCatching { Variants.update(JSONObject(json)) }.isSuccess
+    @JavascriptInterface fun variants(): String = activity.variantsJson()
+    @JavascriptInterface fun downloadAction(action: String, packId: String) =
+        activity.runOnUiThread { activity.downloadAction(action, packId) }
+    @JavascriptInterface fun compare(id: Int, text: String, from: String, to: String) =
+        activity.runOnUiThread { activity.compare(id, text, from, to) }
 }
 
 class MainActivity : Activity() {
@@ -85,6 +95,19 @@ class MainActivity : Activity() {
     private var permissionOp: Operation? = null
     private var nextPreparation: Triple<String, String, String>? = null
     internal val journal by lazy { TranslationJournal(File(filesDir, "journal.jsonl")) }
+    /** Optional models for comparison; only the test build may download them (it has the INTERNET permission). */
+    private val downloads: ModelDownloads? by lazy {
+        if (checkSelfPermission(Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED) null
+        else getExternalFilesDir(null)?.let { dir ->
+            ModelDownloads(File(dir, "extra")) {
+                runOnUiThread { if (!isDestroyed) screen.send(0, "downloads", variantsJson()) }
+            }
+        }
+    }
+    private var systemVoiceEngine: SystemVoices? = null
+    @Synchronized private fun systemVoices(): SystemVoices = systemVoiceEngine ?: SystemVoices(this) {
+        runOnUiThread { if (!isDestroyed) screen.send(0, "downloads", variantsJson()) }
+    }.also { systemVoiceEngine = it }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -119,10 +142,12 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             ModelCache.clear()
+            worker.execute { SherpaModels.clear() }
         }
     }
 
     override fun onDestroy() {
+        systemVoiceEngine?.shutdown()
         screen.removeJavascriptInterface("NikitaPlatform")
         (screen.parent as? android.view.ViewGroup)?.removeView(screen)
         screen.destroy()
@@ -255,9 +280,9 @@ class MainActivity : Activity() {
                 if (issue(path) != null) return@execute
                 val steps = listOf<() -> Boolean>(
                     // The translator first: a recording hides the recognizer's load, nothing hides the translator's.
-                    { Nllb(path).warm(src, dst, beam = !fastTranslation) },
-                    { MmsAsr(path).warm(src) },
-                    { SpeechOutput.warm(path, dst, voiceId) }
+                    { translator(path).warm(src, dst, beam = !fastTranslation) },
+                    { warmRecognizer(path, src) },
+                    { warmVoice(path, dst, voiceId) }
                 )
                 for (step in steps) {
                     if (waiting.get() > 0 || !foreground) break
@@ -279,11 +304,136 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---- Variants for comparison (test build) ----
+
+    private fun translator(path: File) = Nllb(Variants.translator(path, downloads).directory)
+
+    /** The downloaded GigaAM model when it is selected for Russian, otherwise null (MMS). */
+    private fun gigaAm(lang: String): File? {
+        if (lang != "rus") return null
+        val store = downloads ?: return null
+        val id = Variants.russianAsr
+        if (store.pack(id)?.kind != "asr-ru" || !store.isReady(id)) return null
+        return File(store.directory(id), "model.onnx")
+    }
+
+    private fun recognizerLabel(lang: String) = if (gigaAm(lang) != null) "GigaAM" else "MMS"
+
+    private fun recognize(path: File, lang: String, recording: () -> FloatArray): String {
+        val giga = gigaAm(lang) ?: return MmsAsr(path).transcribe(lang, recording)
+        // Load the recognizer while the microphone is still collecting, like MMS does.
+        SherpaModels.warmGigaAm(giga)
+        return SherpaModels.transcribeGigaAm(giga, recording())
+    }
+
+    private fun warmRecognizer(path: File, lang: String): Boolean {
+        val giga = gigaAm(lang) ?: return MmsAsr(path).warm(lang)
+        return SherpaModels.warmGigaAm(giga)
+    }
+
+    private fun piperModel(voice: String): File? {
+        val store = downloads ?: return null
+        if (store.pack(voice)?.kind != "voice-ru" || !store.isReady(voice)) return null
+        return File(store.directory(voice), "model.onnx")
+    }
+
+    private fun espeakData(): File = checkNotNull(downloads).file("espeak-ng-data")
+
+    private fun warmVoice(path: File, lang: String, voiceId: String): Boolean {
+        if (lang == "rus") {
+            val voice = Variants.russianVoice
+            if (voice.startsWith("system:")) return true
+            piperModel(voice)?.let { return SherpaModels.warmPiper(it, espeakData()) }
+        }
+        return SpeechOutput.warm(path, lang, voiceId)
+    }
+
+    /** Choices for the comparison section: translators, Russian voices and recognizers, and downloads. */
+    internal fun variantsJson(): String {
+        val store = downloads
+        fun option(id: String, name: String, ready: Boolean, bytes: Long = 0) =
+            JSONObject().put("id", id).put("name", name).put("ready", ready).put("bytes", bytes)
+        val translators = JSONArray().put(option(Variants.BUILTIN_TRANSLATOR, "NLLB 600M · встроена", true))
+        val voices = JSONArray().put(option(Variants.BUILTIN_RUSSIAN_VOICE, "MMS · встроен", true))
+        val recognizers = JSONArray().put(option(Variants.BUILTIN_RUSSIAN_ASR, "MMS · встроено", true))
+        if (store != null) for (pack in store.packs()) {
+            val list = when (pack.kind) {
+                "translation" -> translators
+                "voice-ru" -> voices
+                "asr-ru" -> recognizers
+                else -> null
+            }
+            list?.put(option(pack.id, pack.title, store.isReady(pack.id), pack.bytes))
+        }
+        runCatching { systemVoices().russian() }.getOrDefault(emptyList()).forEach { (id, name) -> voices.put(option(id, name, true)) }
+        return JSONObject().put("downloadsAllowed", store != null)
+            .put("downloads", store?.statusJson() ?: JSONObject().put("packs", JSONArray()))
+            .put("translators", translators).put("ruVoices", voices).put("ruAsr", recognizers).toString()
+    }
+
+    internal fun downloadAction(action: String, packId: String) {
+        val store = downloads ?: return
+        when (action) {
+            "refresh" -> store.refresh()
+            "download" -> store.download(packId)
+            "cancel" -> store.cancel(packId)
+            "delete" -> {
+                // Close loaded models first: a pack in use must not lose its files underneath a session.
+                ModelCache.clear()
+                worker.execute {
+                    SherpaModels.clear()
+                    store.delete(packId)
+                }
+            }
+        }
+    }
+
+    /** Translate one text with every available model and route, reporting each result as it is ready. */
+    internal fun compare(id: Int, text: String, from: String, to: String) {
+        val op = newOperation(id) ?: return
+        work(op, "compare") {
+            require(text.codePointCount(0, text.length) <= 2000 && text.isNotBlank()) { "Введите от 1 до 2000 символов." }
+            val src = language(from)
+            val dst = language(to)
+            val path = models()
+            val results = JSONArray()
+            for (candidate in Variants.translators(path, downloads)) {
+                for (via in listOf(false, true)) {
+                    if (op.cancelled) throw InterruptedException()
+                    ModelCache.takeLoadMillis()
+                    val started = SystemClock.elapsedRealtime()
+                    val item = JSONObject().put("modelId", candidate.id).put("model", candidate.label)
+                        .put("viaEnglish", via).put("route", Variants.routeLabel(src, dst, via))
+                    try {
+                        item.put("text", Nllb(candidate.directory).translate(text, src, dst, beam = !fastTranslation, viaEnglish = via))
+                    } catch (e: InterruptedException) {
+                        throw e
+                    } catch (e: Exception) {
+                        item.put("error", e.localizedMessage?.lineSequence()?.firstOrNull()?.take(200) ?: "Ошибка перевода.")
+                    } catch (e: OutOfMemoryError) {
+                        ModelCache.clear()
+                        item.put("error", "Недостаточно памяти для этой модели.")
+                    }
+                    item.put("ms", SystemClock.elapsedRealtime() - started).put("loadMs", ModelCache.takeLoadMillis())
+                    results.put(item)
+                    runOnUiThread { if (active === op) screen.send(op.id, "variant-result", item.toString()) }
+                }
+            }
+            results.toString()
+        }
+    }
+
     internal fun translate(id: Int, text: String, from: String, to: String) {
         val op = newOperation(id) ?: return
         work(op, "translation") {
             require(text.codePointCount(0, text.length) <= 2000 && text.isNotBlank()) { "Введите от 1 до 2000 символов." }
-            Nllb(models()).translate(text, language(from), language(to), beam = !fastTranslation)
+            val src = language(from)
+            val dst = language(to)
+            val chosen = Variants.translator(models(), downloads)
+            val via = Variants.viaEnglish(src, dst)
+            val label = chosen.label + " · " + Variants.routeLabel(src, dst, via)
+            runOnUiThread { if (active === op) screen.send(op.id, "variant", label) }
+            Nllb(chosen.directory).translate(text, src, dst, beam = !fastTranslation, viaEnglish = via)
         }
     }
 
@@ -291,6 +441,29 @@ class MainActivity : Activity() {
         val op = newOperation(id) ?: return
         val path = root()
         if (path == null) { end(op, "Хранилище приложения недоступно."); return }
+        if (lang == "ru") {
+            val voice = voiceId.ifBlank { Variants.russianVoice }
+            val alive = {
+                if (op.cancelled || active !== op) throw java.util.concurrent.CancellationException("Озвучивание остановлено.")
+            }
+            if (voice.startsWith("system:")) {
+                work(op, "tts") {
+                    require(text.isNotBlank() && text.length <= 12000) { "Не удалось озвучить текст такой длины." }
+                    systemVoices().speak(text, voice, alive)
+                    ""
+                }
+                return
+            }
+            val piper = piperModel(voice)
+            if (piper != null) {
+                work(op, "tts") {
+                    require(text.isNotBlank() && text.length <= 12000) { "Не удалось озвучить текст такой длины." }
+                    SherpaModels.speakPiper(text, piper, espeakData(), alive)
+                    ""
+                }
+                return
+            }
+        }
         val engine = SpeechOutput(applicationContext, path)
         op.audio = engine
         work(op, "tts") {
@@ -338,7 +511,7 @@ class MainActivity : Activity() {
             // Load the language model while the microphone is collecting this turn.
             // Consume the complete recording only after manual release or the time limit.
             work(op, "record_and_asr") {
-                MmsAsr(models()).transcribe(op.inputLanguage!!) {
+                recognize(models(), op.inputLanguage!!) {
                     val pcm = op.finishedRecording.get().invoke()
                     // Report recognition time without the time spent speaking.
                     op.measuredFrom = SystemClock.elapsedRealtime()
@@ -431,8 +604,8 @@ class MainActivity : Activity() {
         // Load the models while the first chunk is being spoken.
         worker.execute {
             runCatching {
-                if (!op.cancelled) Nllb(path).warm(src, dst, beam = !fastTranslation)
-                if (!op.cancelled) MmsAsr(path).warm(src)
+                if (!op.cancelled) translator(path).warm(src, dst, beam = !fastTranslation)
+                if (!op.cancelled) warmRecognizer(path, src)
             }
         }
     }
@@ -475,7 +648,7 @@ class MainActivity : Activity() {
                 val texts = phrases(audio.size, scaled, 16_000).mapNotNull { range ->
                     if (op.cancelled) return@execute
                     val piece = audio.copyOfRange(range.first, range.last + 1)
-                    val raw = MmsAsr(path).transcribe(src) { piece }.trim()
+                    val raw = recognize(path, src) { piece }.trim()
                     // Noise, breathing and echo produce short letter salad; it is not worth translating.
                     if (raw.isEmpty() || !SpeechFilter.plausible(raw, src, piece.size / 16_000.0)) null
                     else if (src == "rus") SpeechFilter.fixRussian(raw) else raw
@@ -485,18 +658,22 @@ class MainActivity : Activity() {
                 // The recognizer gives no punctuation. Each phrase ends at a pause, so it becomes a sentence:
                 // run-on input makes the translator merge or skip whole phrases.
                 val sentences = texts.map(::sentence)
-                val translator = Nllb(path)
+                val chosen = Variants.translator(path, downloads)
+                val via = Variants.viaEnglish(src, dst)
+                val variant = chosen.label + " · " + Variants.routeLabel(src, dst, via) + " · " + recognizerLabel(src)
+                val translator = Nllb(chosen.directory)
                 val parts = mutableListOf<String>()
                 for (sentence in sentences) {
                     if (op.cancelled) return@execute
-                    parts.add(translator.translate(sentence, src, dst, beam = !fastTranslation).trim())
+                    parts.add(translator.translate(sentence, src, dst, beam = !fastTranslation, viaEnglish = via).trim())
                 }
                 val translation = parts.joinToString(" ")
                 val text = sentences.joinToString(" ")
                 val done = SystemClock.elapsedRealtime()
                 val at = System.currentTimeMillis()
-                journal.add(at, code(src), code(dst), text, translation, "live")
+                journal.add(at, code(src), code(dst), text, translation, "live", variant)
                 val event = JSONObject().put("source", text).put("translation", translation).put("at", at)
+                    .put("variant", variant)
                     .put("seconds", seconds).put("asrMs", recognized - started)
                     .put("mtMs", done - recognized).put("loadMs", ModelCache.takeLoadMillis())
                 runOnUiThread { if (active === op) screen.send(op.id, "live", event.toString()) }

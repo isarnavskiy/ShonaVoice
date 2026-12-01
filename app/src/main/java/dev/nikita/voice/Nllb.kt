@@ -9,13 +9,17 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.util.Locale
 
-class Nllb(modelRoot: File) {
-    private val directory = File(modelRoot, "nllb")
+/** [directory] holds encoder.onnx, decoder.onnx, config.json and the tokenizer: the built-in 600M model or a downloaded one. */
+class Nllb(private val directory: File) {
     private val environment = OrtEnvironment.getEnvironment()
     private val tokenizer = File(directory, "sentencepiece.bpe.model").absolutePath
 
-    /** [beam] compares three continuations into Shona. Without it every direction decodes one, which is faster. */
-    fun translate(text: String, src: String, dst: String, beam: Boolean = true): String {
+    /**
+     * [beam] compares three continuations into Shona. Without it every direction decodes one, which is faster.
+     * [viaEnglish] translates into English first and then into the target language.
+     */
+    fun translate(text: String, src: String, dst: String, beam: Boolean = true,
+                  viaEnglish: Boolean = src == "sna" && dst == "rus"): String {
         require(setOf(src, dst) == setOf("rus", "sna")) { "Неизвестное направление перевода." }
         require(text.isNotBlank()) { "Нет текста для перевода." }
         require(text.codePointCount(0, text.length) <= 2000) { "Текст превышает 2000 символов." }
@@ -23,7 +27,7 @@ class Nllb(modelRoot: File) {
         // NLLB learned mostly from pairs with English, and Shona to English is its strongest direction.
         // On everyday phrases in recognizer form, Shona to Russian via English scored chrF 62.5 against
         // 57 for the direct pair, and lost fewer words in run-on speech. Russian to Shona gained nothing.
-        if (src == "sna" && dst == "rus") return direct(direct(text, "sna", ENGLISH, beam), ENGLISH, "rus", beam)
+        if (viaEnglish) return direct(direct(text, src, ENGLISH, beam), ENGLISH, dst, beam)
         return direct(text, src, dst, beam)
     }
 
@@ -72,7 +76,9 @@ class Nllb(modelRoot: File) {
                             var first = ""
                             for (candidate in alternatives) {
                                 val pieces = candidate.filter { it in 4L..pieceCount }.map { (it - 1L).toInt() }.toIntArray()
+                                // The 1.3B model sometimes emits a space before punctuation ("утро . Как").
                                 val decoded = NativeSentencePiece.decode(tokenizer, pieces).trim()
+                                    .replace(SPACE_BEFORE_PUNCTUATION, "$1")
                                 if (decoded.isEmpty()) continue
                                 if (first.isEmpty()) first = decoded
                                 if (ShonaTranslationText.preserves(source, decoded) && ShonaTranslationText.numbers(decoded) == numbers) {
@@ -387,6 +393,7 @@ class Nllb(modelRoot: File) {
     private companion object {
         val SENTENCE_END = Regex("""[.!?…]+[»”"')\]]*(?=\s|$)""")
         val LAST_WORD = Regex("""\p{L}+$""")
+        val SPACE_BEFORE_PUNCTUATION = Regex("""\s+([.,!?;:…»)])""")
         val ABBREVIATIONS = setOf("г", "гг", "ул", "д", "стр", "ред", "подп", "пп", "абз", "прил", "ч", "проф",
             "им", "см", "рис", "руб", "тыс", "млн", "млрд", "т", "е", "н", "др", "пр", "п", "ст", "mr", "mrs", "dr")
         const val ENGLISH = "eng"
