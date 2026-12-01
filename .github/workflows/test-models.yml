@@ -63,8 +63,7 @@ jobs:
           sudo docker image prune --all --force || true
           sudo swapoff -a || true
           sudo fallocate -l 24G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile && sudo swapon /mnt/swapfile
-          sudo mkdir -p /mnt/export /mnt/out && sudo chown -R "$USER" /mnt/export /mnt/out
-          rmdir /mnt/export
+          sudo mkdir -p /mnt/work && sudo chown -R "$USER" /mnt/work
           free -g; df -h / /mnt
       - uses: actions/setup-python@v5
         if: steps.skip.outputs.skip != 'true'
@@ -79,15 +78,15 @@ jobs:
       - name: Export NLLB-200 distilled 1.3B to ONNX
         if: steps.skip.outputs.skip != 'true'
         run: |
-          optimum-cli export onnx --model facebook/nllb-200-distilled-1.3B --task text2text-generation-with-past /mnt/export
-          rm -f /mnt/export/decoder_model.onnx* /mnt/export/decoder_with_past_model.onnx*
+          optimum-cli export onnx --model facebook/nllb-200-distilled-1.3B --task text2text-generation-with-past /mnt/work/export
+          rm -f /mnt/work/export/decoder_model.onnx* /mnt/work/export/decoder_with_past_model.onnx*
           rm -rf ~/.cache/huggingface
-          ls -la /mnt/export; df -h /mnt
+          ls -la /mnt/work/export; df -h /mnt
       - name: Quantize and convert to the app's layout
         if: steps.skip.outputs.skip != 'true'
         run: |
-          python tools/variants/build_nllb_large.py /mnt/export /mnt/out/nllb-1.3b
-          rm -rf /mnt/export
+          python tools/variants/build_nllb_large.py /mnt/work/export /mnt/work/out/nllb-1.3b
+          rm -rf /mnt/work/export
       - name: Compare with the built-in 600M model
         if: steps.skip.outputs.skip != 'true'
         run: |
@@ -108,11 +107,11 @@ jobs:
           (d / "decoder-app.onnx").write_bytes(out)
           EOF
           python tools/variants/check_nllb.py 600M=model-assets/embedded_models/nllb:model-assets/embedded_models/nllb/decoder-app.onnx \
-            1.3B=/mnt/out/nllb-1.3b | tee /mnt/out/nllb-check.txt
+            1.3B=/mnt/work/out/nllb-1.3b | tee /mnt/work/out/nllb-check.txt
       - name: Publish
         if: steps.skip.outputs.skip != 'true'
         run: |
-          cd /mnt/out
+          cd /mnt/work/out
           for f in encoder.onnx decoder.onnx config.json sentencepiece.bpe.model; do cp -l "nllb-1.3b/$f" "nllb-1.3b-$f"; done
           python "$GITHUB_WORKSPACE/tools/variants/make_pack.py" pack-nllb.json --id nllb-1.3b --kind translation \
             --title "NLLB 1.3B" --license "CC BY-NC 4.0, Meta AI" \
