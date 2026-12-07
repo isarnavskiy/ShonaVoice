@@ -2,6 +2,7 @@ package dev.nikita.voice
 
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.util.Log
@@ -205,6 +206,88 @@ internal class Recordings(private val folder: File) {
     }
 
     companion object {
+        /**
+         * Reads a saved recording (WAV or AAC .m4a) as mono PCM16 in blocks, calling [block] with the
+         * samples, their count and the sample rate. [block] returns false to stop early.
+         */
+        fun decode(file: File, block: (ShortArray, Int, Int) -> Boolean) {
+            if (file.extension == "wav") {
+                RandomAccessFile(file, "r").use { input ->
+                    val header = ByteArray(44)
+                    input.readFully(header)
+                    val rate = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt(24)
+                    val bytes = ByteArray(64 * 1024)
+                    val samples = ShortArray(bytes.size / 2)
+                    while (true) {
+                        val n = input.read(bytes) and 1.inv()
+                        if (n <= 0) break
+                        ByteBuffer.wrap(bytes, 0, n).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples, 0, n / 2)
+                        if (!block(samples, n / 2, rate)) break
+                    }
+                }
+                return
+            }
+            val extractor = MediaExtractor()
+            var codec: MediaCodec? = null
+            try {
+                extractor.setDataSource(file.path)
+                val track = (0 until extractor.trackCount).first {
+                    extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+                }
+                extractor.selectTrack(track)
+                val format = extractor.getTrackFormat(track)
+                var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                val decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+                codec = decoder
+                decoder.configure(format, null, null, 0)
+                decoder.start()
+                val info = MediaCodec.BufferInfo()
+                var inputDone = false
+                var mono = ShortArray(0)
+                while (true) {
+                    if (!inputDone) {
+                        val index = decoder.dequeueInputBuffer(10_000)
+                        if (index >= 0) {
+                            val buffer = decoder.getInputBuffer(index)!!
+                            val n = extractor.readSampleData(buffer, 0)
+                            if (n < 0) {
+                                decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                decoder.queueInputBuffer(index, 0, n, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                    val out = decoder.dequeueOutputBuffer(info, 10_000)
+                    if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        rate = decoder.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        channels = decoder.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    } else if (out >= 0) {
+                        val data = decoder.getOutputBuffer(out)!!
+                        data.position(info.offset)
+                        data.limit(info.offset + info.size)
+                        val pcm = data.order(ByteOrder.nativeOrder()).asShortBuffer()
+                        val frames = pcm.remaining() / channels.coerceAtLeast(1)
+                        if (mono.size < frames) mono = ShortArray(frames)
+                        for (i in 0 until frames) {
+                            var sum = 0
+                            for (c in 0 until channels) sum += pcm.get(i * channels + c)
+                            mono[i] = (sum / channels).toShort()
+                        }
+                        decoder.releaseOutputBuffer(out, false)
+                        if (frames > 0 && !block(mono, frames, rate)) break
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                    }
+                }
+            } finally {
+                runCatching { codec?.stop() }
+                runCatching { codec?.release() }
+                extractor.release()
+            }
+        }
+
         fun wavHeader(rate: Int, dataBytes: Long): ByteArray {
             val size = dataBytes.coerceAtMost(0xFFFFFFFFL - 36)
             val b = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)

@@ -268,6 +268,15 @@ if (!Promise.prototype.finally) {
         if (typeof native.recordingDeleteAll === 'function') native.recordingDeleteAll();
       }
     }),
+    // Translate a saved talk again from its audio; onEvent gets 're-progress' and 're-phrase'.
+    retranslate(recording, onEvent, signal) {
+      if (typeof native.retranslate !== 'function') return null;
+      return request(id => native.retranslate(id, recording), (type, value) => {
+        try {
+          onEvent(type, JSON.parse(value));
+        } catch (_unused) {}
+      }, signal).promise;
+    },
     setLiveDrafts(enabled) {
       if (typeof native.setLiveDrafts === 'function') native.setLiveDrafts(!!enabled);
     },

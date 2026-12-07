@@ -1325,7 +1325,74 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     }
     return lines.join('\n');
   }
-  function recordingTools(recording, statusNode) {
+  // Translating a saved talk again from its audio, so nothing the live pass missed is lost.
+  let retranslating = null;
+  function retranslateButton(recording, statusNode, toFeed) {
+    const button = toolButton('live', 'Перевести запись заново', () => {
+      if (retranslating) {
+        const same = retranslating.recording === recording;
+        retranslating.controller.abort();
+        if (same) return;
+      }
+      if (liveJob) {
+        message('Сначала остановите непрерывный перевод.');
+        return;
+      }
+      speechStop();
+      const controller = new AbortController();
+      const job = { recording, controller, button };
+      retranslating = job;
+      button.lastChild.textContent = 'Остановить';
+      const show = text => {
+        statusNode.textContent = text;
+        statusNode.hidden = false;
+      };
+      show('Готовлю запись…');
+      let divider = null;
+      const promise = device.retranslate(recording, (type, e) => {
+        if (type === 're-progress') {
+          show('Перевожу запись: ' + minutes(e.ms) + (e.total ? ' из ' + minutes(e.total) : '') + ' · фраз: ' + e.phrases);
+        } else if (type === 're-phrase' && toFeed) {
+          feedChange(() => {
+            if (!divider) {
+              divider = document.createElement('div');
+              divider.className = 'live-session';
+              divider.textContent = 'Вся запись, переведённая заново';
+              $('liveFeed').append(divider);
+            }
+            const card = liveCard(-100000 - (e.offsetMs || 0), e);
+            card.dataset.state = 'done';
+            card._parts.dst.textContent = e.translation;
+            card._parts.src.textContent = e.source;
+            card._parts.meta.append(playButton(recording, 'phrase:' + recording + ':' + e.at, e.offsetMs, e.offsetMs + e.lengthMs + 400, 'Слушать'));
+            $('liveFeed').append(card);
+          }, true);
+        }
+      }, controller.signal);
+      if (!promise) {
+        retranslating = null;
+        show('Эта версия приложения не умеет переводить запись заново.');
+        return;
+      }
+      promise.then(value => {
+        let phrases = 0;
+        try {
+          phrases = JSON.parse(value).phrases;
+        } catch (_unused) {}
+        show('Готово: запись переведена заново, фраз: ' + phrases + '. Журнал обновлён.');
+      }, error => show(error.name === 'AbortError' ? 'Остановлено. Журнал не изменён.' : error.message)).finally(() => {
+        if (retranslating === job) retranslating = null;
+        button.lastChild.textContent = 'Перевести запись заново';
+        if (!$('journal').hidden) {
+          const keep = statusNode.textContent;
+          renderJournal();
+          message(keep);
+        }
+      });
+    });
+    return button;
+  }
+  function recordingTools(recording, statusNode, toFeed) {
     const tools = document.createElement('div');
     tools.className = 'rec-tools';
     const info = recordingIndex.get(recording);
@@ -1336,6 +1403,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
         statusNode.hidden = false;
       } else message(text);
     }));
+    if (info && info.mode === 'live' && statusNode && device.retranslate) tools.append(retranslateButton(recording, statusNode, toFeed));
     return tools;
   }
   window.addEventListener('nikita-recordings-message', ({
@@ -1624,7 +1692,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     title.textContent = 'Запись разговора сохранена (' + minutes(rec.ms || 0) + ', ' + megabytes(rec.bytes || 0) + '). Она есть в журнале.';
     status.className = 'message';
     status.hidden = true;
-    box.replaceChildren(title, recordingTools(id, status), status);
+    box.replaceChildren(title, recordingTools(id, status, true), status);
     box.hidden = false;
     // The end of the talk and its recording stay in view after stopping.
     if (!$('translator').hidden) window.scrollTo(0, document.documentElement.scrollHeight);
@@ -1790,9 +1858,12 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       liveJob = null;
       clearInterval(liveClock);
       hideDraft();
-      // Phrases still waiting for translation when the talk was cut short.
+      // Phrases still waiting for translation when the talk was cut short stay visible with a hint.
       phraseCards.forEach(card => {
-        if (card.dataset.state !== 'done') card.remove();
+        if (card.dataset.state === 'done') return;
+        card.dataset.state = 'done';
+        card.classList.add('error');
+        card._parts.dst.textContent = 'Не успел перевести эту фразу. Нажмите «Перевести запись заново» ниже.';
       });
       const duration = minutes(Date.now() - live.started);
       Object.assign(live, {

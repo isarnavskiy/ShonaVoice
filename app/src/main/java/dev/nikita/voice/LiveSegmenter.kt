@@ -28,6 +28,12 @@ internal class LiveSegmenter(
     endPauseMs: Int = 1800,
     minSeconds: Double = 12.0,
     maxSeconds: Int = 30,
+    /** A chunk starts when a frame is this many dB above the noise floor (three frames in a row). */
+    private val startDb: Double = 12.0,
+    /** Inside a chunk, a frame this many dB above the floor still counts as speech. */
+    private val keepDb: Double = 12.0,
+    /** Frames quieter than this (dBFS) are never speech. */
+    private val minDb: Double = -58.0,
 ) {
     val frame = (rate / 50).coerceAtLeast(1)
     private val pauseFrames = pauseMs / 20
@@ -81,7 +87,9 @@ internal class LiveSegmenter(
             db < floor -> db
             else -> floor + 0.05 // Rises 2.5 dB per second, so speech never becomes the floor.
         }
-        val speech = db > maxOf(floor + 12.0, -58.0)
+        // Hysteresis: a chunk starts on clearly louder sound and keeps going while the sound stays
+        // somewhat above the floor, so a distant or quiet speaker is not cut into pieces or lost.
+        val speech = db > maxOf(floor + if (inSegment) keepDb else startDb, minDb)
         run = if (speech) run + 1 else 0
 
         if (!inSegment) {

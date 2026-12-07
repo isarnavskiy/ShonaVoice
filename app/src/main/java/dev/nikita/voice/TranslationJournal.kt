@@ -51,6 +51,19 @@ internal class TranslationJournal(private val file: File) {
         return result
     }
 
+    /** Replaces every entry of [recording] with [entries] (JSON objects in the format of [add]). */
+    @Synchronized
+    fun replaceRecording(recording: String, entries: List<JSONObject>) {
+        val kept = if (file.isFile) file.readLines().filter { line ->
+            line.isNotBlank() && runCatching { JSONObject(line).optString("recording") != recording }.getOrDefault(true)
+        } else emptyList()
+        val all = (kept.map { runCatching { JSONObject(it) }.getOrNull() }.filterNotNull() + entries).sortedBy { it.optLong("at") }
+        val temp = File(file.path + ".tmp")
+        file.parentFile?.mkdirs()
+        temp.writeText(all.joinToString("") { it.toString() + "\n" })
+        if (!temp.renameTo(file)) { file.delete(); temp.renameTo(file) }
+    }
+
     @Synchronized
     fun clear() {
         file.delete()
