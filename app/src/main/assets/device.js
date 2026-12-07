@@ -185,6 +185,22 @@ if (!Promise.prototype.finally) {
       lastVariant = variant || '';
       if (typeof native.journalChoose === 'function') native.journalChoose(JSON.stringify({ from, to, source: text, translation, variant: variant || '' }));
     },
+    // Hears one phrase of a saved recording again; each different reading arrives with its translation.
+    rehearPhrase(recording, fromMs, toMs, from, to, onResult, signal) {
+      if (typeof native.rehear !== 'function') return null;
+      return request(id => native.rehear(id, recording, fromMs, toMs, from, to), (type, value) => {
+        if (type !== 'rehear-result') return;
+        try {
+          onResult(JSON.parse(value));
+        } catch (_unused) {}
+      }, signal).promise;
+    },
+    // The user kept another reading or translation of a recorded phrase: its journal entry gets it.
+    replacePhrase(choice) {
+      if (typeof native.journalReplacePhrase !== 'function') return false;
+      recentTranslations.set(JSON.stringify([choice.from, choice.to, choice.source]), { value: choice.translation, variant: choice.variant || '' });
+      return native.journalReplacePhrase(JSON.stringify(choice));
+    },
     // Comparing models, routes and voices (test build). Absent in older Android builds.
     variants() {
       if (typeof native.variants !== 'function') return null;

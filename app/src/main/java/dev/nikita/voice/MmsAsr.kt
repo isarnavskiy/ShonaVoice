@@ -26,7 +26,55 @@ class MmsAsr(private val modelRoot: File) {
     /** Load the recognizer for [lang] ahead of the next recording if memory allows. */
     fun warm(lang: String): Boolean = ModelCache.warm(graph(lang), bytes(lang), ::configure)
 
+    /** Whether the recognizer for [lang] is installed: the Russian graph is not part of every model pack. */
+    fun has(lang: String) = graph(lang).isFile && File(folder, "$lang.tokens.json").isFile
+
     fun transcribe(lang: String, recording: () -> FloatArray): String {
+        val result = logits(lang, recording) ?: return ""
+        return CtcDecoder.decode(FloatBuffer.wrap(result.scores), result.frames, result.metadata, lang, weight(lang))
+    }
+
+    /**
+     * Different readings of one phrase from a single pass of the model: the usual one first, then the
+     * decoder with a weaker and a stronger Shona letter model, then other paths of the search that
+     * differ in at least two letters. At most [limit].
+     */
+    fun alternatives(lang: String, audio16k: FloatArray, limit: Int = 4): List<String> {
+        val result = logits(lang) { audio16k } ?: return emptyList()
+        val weights = if (lang == "sna") listOf(weight(lang), 0.0, 0.8) else listOf(0.0)
+        val decoded = weights.map { CtcDecoder.decodeAll(FloatBuffer.wrap(result.scores), result.frames, result.metadata, lang, it) }
+        val readings = LinkedHashMap<String, String>()
+        fun words(text: String) = text.lowercase().split(' ').filter { it.isNotEmpty() }
+        for (list in decoded) list.firstOrNull()?.takeIf { it.isNotBlank() }?.let { readings.putIfAbsent(words(it).joinToString(" "), it) }
+        // Paths that differ in a single letter mostly look the same to the reader; keep those that differ more.
+        for (candidate in decoded.first().drop(1)) {
+            if (readings.size >= limit) break
+            val joined = words(candidate).joinToString(" ")
+            if (joined.isEmpty() || readings.keys.any { distance(it, joined) < 2 }) continue
+            readings[joined] = candidate
+        }
+        return readings.values.take(limit)
+    }
+
+    /** Edit distance in letters. */
+    private fun distance(a: String, b: String): Int {
+        var previous = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val current = IntArray(b.length + 1)
+            current[0] = i
+            for (j in 1..b.length) {
+                current[j] = minOf(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            }
+            previous = current
+        }
+        return previous[b.length]
+    }
+
+    private fun weight(lang: String) = if (lang == "sna") 0.4 else 0.0
+
+    private class Logits(val scores: FloatArray, val frames: Int, val metadata: JSONObject)
+
+    private fun logits(lang: String, recording: () -> FloatArray): Logits? {
         require(lang == "rus" || lang == "sna") { "Неизвестный язык распознавания" }
         val metadata = JSONObject(File(folder, "$lang.tokens.json").readText())
         val tokenCount = metadata.getJSONArray("tokens").length()
@@ -36,7 +84,7 @@ class MmsAsr(private val modelRoot: File) {
         ModelCache.use(graph(lang), bytes(lang), ::configure) { session ->
             // Leading and trailing silence costs as much compute as speech and can add stray letters.
             val audio16k = SpeechTrim.trim(recording())
-            if (audio16k.size < RECEPTIVE_FIELD || audio16k.all { it == 0f }) return ""
+            if (audio16k.size < RECEPTIVE_FIELD || audio16k.all { it == 0f }) return null
             frameCount = 1 + (audio16k.size - RECEPTIVE_FIELD) / STRIDE
             scores = FloatArray(frameCount * tokenCount)
             val coreSize = if (audio16k.size <= SINGLE_WINDOW_SAMPLES) frameCount else CORE_FRAMES
@@ -67,8 +115,8 @@ class MmsAsr(private val modelRoot: File) {
                 }
             }
         }
-        // Run CTC once across the complete sequence so a word spanning two windows is decoded once.
-        return CtcDecoder.decode(FloatBuffer.wrap(scores), frameCount, metadata, lang, if (lang == "sna") 0.4 else 0.0)
+        // CTC runs once across the complete sequence so a word spanning two windows is decoded once.
+        return Logits(scores, frameCount, metadata)
     }
 
     private companion object {

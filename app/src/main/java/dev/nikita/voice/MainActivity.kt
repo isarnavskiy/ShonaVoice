@@ -82,6 +82,11 @@ internal class DeviceBridge(private val activity: MainActivity) {
     @JavascriptInterface fun recordingPause() = activity.runOnUiThread { activity.player.pause() }
     @JavascriptInterface fun recordingResume() = activity.runOnUiThread { activity.player.resume() }
     @JavascriptInterface fun recordingSeek(id: String, ms: Double) = activity.runOnUiThread { activity.seekRecording(id, ms.toLong()) }
+    /** Hear one phrase of a saved recording again: each different reading comes with its translation. */
+    @JavascriptInterface fun rehear(id: Int, recording: String, fromMs: Double, toMs: Double, from: String, to: String) =
+        activity.runOnUiThread { activity.rehear(id, recording, fromMs.toLong(), toMs.toLong(), from, to) }
+    /** The user kept another reading or translation of a recorded phrase. */
+    @JavascriptInterface fun journalReplacePhrase(json: String) = runCatching { activity.journal.replacePhrase(JSONObject(json)) }.isSuccess
     /** Recognize a saved voice phrase again in the other language, after a wrong direction. */
     @JavascriptInterface fun retranscribe(id: Int, recording: String, lang: String) =
         activity.runOnUiThread { activity.retranscribe(id, recording, lang) }
@@ -92,6 +97,8 @@ class MainActivity : Activity() {
         // A previous Activity's running native inference must finish before a new one loads weights.
         private val worker = Executors.newSingleThreadExecutor()
         private const val MIC_PERMISSION = 16
+        /** Slower and faster hearings of a phrase, as stretch factors with their names. */
+        private val SPEEDS = listOf(1.12 to "медленнее", 0.9 to "быстрее", 1.25 to "ещё медленнее")
         /** How many of the first live phrases are checked for the spoken language. */
         private const val LANGUAGE_CHECKS = 4
         // User requests waiting for the worker. Background preparation yields to them between models.
@@ -961,6 +968,83 @@ class MainActivity : Activity() {
             journal.replaceRecording(recording, entries)
             JSONObject().put("phrases", entries.size).toString()
         }
+    }
+
+    /**
+     * Hears one phrase of a saved recording again ([fromMs] to [toMs]) and reports every different
+     * reading with its translation, each as soon as it is ready. A recognizer has no second opinion of
+     * its own, so it hears the phrase a little slower and faster as well; MMS also gives its other
+     * search paths and readings with a weaker or stronger Shona letter model.
+     */
+    internal fun rehear(id: Int, recording: String, fromMs: Long, toMs: Long, from: String, to: String) {
+        val op = newOperation(id) ?: return
+        work(op, "rehear") {
+            val file = checkNotNull(recordings.file(recording)) { "Файл записи не найден." }
+            val src = language(from)
+            val dst = language(to)
+            require(src != dst) { "У фразы нет направления перевода." }
+            val path = models()
+            val audio = clip(file, fromMs, toMs)
+            require(audio.size >= 8_000) { "Фраза слишком короткая, чтобы расслышать её заново." }
+            val seconds = audio.size / 16_000.0
+            val translator = translator()
+            val via = Variants.viaEnglish(src, dst)
+            val seen = mutableSetOf<String>()
+            var count = 0
+            fun offer(raw: String, label: String) {
+                if (op.cancelled) throw InterruptedException()
+                val heard = raw.trim()
+                if (heard.isEmpty() || !SpeechFilter.plausible(heard, src, seconds)) return
+                val text = sentence(if (src == "rus") SpeechFilter.fixRussian(heard) else heard)
+                val key = text.lowercase(java.util.Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+                if (key.isEmpty() || !seen.add(key)) return
+                val translation = translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via).trim()
+                if (translation.isEmpty() || op.cancelled) return
+                val item = JSONObject().put("source", text).put("translation", translation).put("label", label)
+                    .put("variant", Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via) + " · " + label)
+                    .put("index", count++)
+                runOnUiThread { if (active === op) screen.send(op.id, "rehear-result", item.toString()) }
+            }
+            val mms = MmsAsr(path)
+            if (src == "rus") {
+                val label = recognizerLabel(src)
+                offer(recognize(path, src) { audio }, label)
+                for ((factor, name) in SPEEDS) offer(recognize(path, src) { Resampler.stretch(audio, factor) }, "$label, $name")
+                if (mms.has(src)) for (text in mms.alternatives(src, audio, 2)) offer(text, "MMS")
+            } else {
+                for (text in mms.alternatives(src, audio)) offer(text, "MMS")
+                for ((factor, name) in SPEEDS.take(2)) offer(mms.transcribe(src) { Resampler.stretch(audio, factor) }, "MMS, $name")
+            }
+            check(count > 0) { "Не удалось расслышать речь в этом месте записи." }
+            JSONObject().put("count", count).toString()
+        }
+    }
+
+    /** Audio of a saved recording from [fromMs] to [toMs] (at most 30 s), at 16 kHz. */
+    private fun clip(file: File, fromMs: Long, toMs: Long): FloatArray {
+        val start = fromMs.coerceAtLeast(0)
+        val end = if (toMs > start) minOf(toMs, start + 30_000) else start + 30_000
+        var out = ShortArray(0)
+        var filled = 0
+        var clipRate = 0
+        Recordings.decodeFrom(file, start) { block, count, rate, startUs ->
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            if (clipRate == 0) {
+                clipRate = rate
+                out = ShortArray(((end - start) * rate / 1000).toInt())
+            }
+            val blockStart = startUs * rate / 1_000_000
+            val first = start * rate / 1000
+            val last = end * rate / 1000
+            for (i in 0 until count) {
+                val at = blockStart + i
+                if (at < first) continue
+                if (at >= last || filled >= out.size) return@decodeFrom false
+                out[filled++] = block[i]
+            }
+            true
+        }
+        return if (clipRate == 0) FloatArray(0) else Resampler.to16k(out, filled, clipRate)
     }
 
     internal fun recordingsJson(): String {

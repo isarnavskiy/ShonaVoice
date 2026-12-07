@@ -59,6 +59,39 @@ internal class TranslationJournal(private val file: File) {
         }
     }
 
+    /**
+     * The user kept another reading or translation of a phrase from a recording: the entry of
+     * {recording} at {offsetMs} (or the voice phrase without one) that still has {oldSource} gets
+     * {source}, {translation} and {variant}. {from, to, recording, offsetMs?, oldSource, source, translation, variant?}.
+     */
+    @Synchronized
+    fun replacePhrase(choice: JSONObject) {
+        if (!file.isFile) return
+        val recording = choice.optString("recording")
+        if (recording.isBlank() || choice.optString("source").isBlank() || choice.optString("translation").isBlank()) return
+        val lines = file.readLines().toMutableList()
+        val offset = if (choice.has("offsetMs")) choice.optLong("offsetMs", -1) else -1
+        fun matches(entry: JSONObject, strict: Boolean): Boolean {
+            if (entry.optString("recording") != recording) return false
+            if (offset >= 0 && entry.optLong("offsetMs", -1) != offset) return false
+            return !strict || entry.optString("source") == choice.optString("oldSource")
+        }
+        for (strict in listOf(true, false)) {
+            for (i in lines.indices.reversed()) {
+                val entry = runCatching { JSONObject(lines[i]) }.getOrNull() ?: continue
+                if (!matches(entry, strict)) continue
+                entry.put("source", choice.optString("source").take(4000))
+                    .put("translation", choice.optString("translation").take(8000))
+                choice.optString("variant").takeIf { it.isNotBlank() }?.let { entry.put("variant", it.take(200)) }
+                lines[i] = entry.toString()
+                val temp = File(file.path + ".tmp")
+                temp.writeText(lines.joinToString("") { it + "\n" })
+                if (!temp.renameTo(file)) { file.delete(); temp.renameTo(file) }
+                return
+            }
+        }
+    }
+
     /** Newest first. */
     @Synchronized
     fun read(limit: Int = 5000): JSONArray {
