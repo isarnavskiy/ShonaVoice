@@ -60,6 +60,9 @@ internal class DeviceBridge(private val activity: MainActivity) {
     @JavascriptInterface fun variants(): String = activity.variantsJson()
     @JavascriptInterface fun downloadAction(action: String, packId: String) =
         activity.runOnUiThread { activity.downloadAction(action, packId) }
+    @JavascriptInterface fun translateVariants(id: Int, text: String, from: String, to: String) =
+        activity.runOnUiThread { activity.translateVariants(id, text, from, to) }
+    @JavascriptInterface fun journalChoose(json: String) = runCatching { activity.journal.choose(JSONObject(json)) }.isSuccess
     @JavascriptInterface fun compare(id: Int, text: String, from: String, to: String) =
         activity.runOnUiThread { activity.compare(id, text, from, to) }
     // Saved recordings: list, play (whole or one phrase), share, download and delete.
@@ -452,6 +455,43 @@ class MainActivity : Activity() {
                 }
             }
             results.toString()
+        }
+    }
+
+    /**
+     * Several different translations of one text, each reported as soon as it is ready: beam alternatives of
+     * the usual route, then of the other route (direct or via English), then of the text written as a sentence.
+     */
+    internal fun translateVariants(id: Int, text: String, from: String, to: String) {
+        val op = newOperation(id) ?: return
+        work(op, "compare") {
+            require(text.codePointCount(0, text.length) <= 2000 && text.isNotBlank()) { "Введите от 1 до 2000 символов." }
+            val src = language(from)
+            val dst = language(to)
+            models()
+            val translator = translator()
+            val preferred = Variants.viaEnglish(src, dst)
+            val seen = mutableSetOf<String>()
+            val found = JSONArray()
+            fun report(variants: List<String>, via: Boolean, note: String) {
+                for (variant in variants) {
+                    // Variants that differ only in punctuation or case are the same for the reader.
+                    val key = variant.lowercase(java.util.Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+                    if (key.isEmpty() || !seen.add(key)) continue
+                    val item = JSONObject().put("text", variant).put("viaEnglish", via)
+                        .put("route", Variants.routeLabel(src, dst, via)).put("note", note).put("index", found.length())
+                    found.put(item)
+                    runOnUiThread { if (active === op) screen.send(op.id, "variant-result", item.toString()) }
+                }
+            }
+            for (via in listOf(preferred, !preferred)) {
+                if (op.cancelled) throw InterruptedException()
+                report(translator.variants(text, src, dst, via), via, "")
+            }
+            // Recognized speech has no capital letter or final period; NLLB often translates a sentence better.
+            val formal = sentence(text.trim())
+            if (formal != text.trim() && !op.cancelled) report(translator.variants(formal, src, dst, preferred), preferred, "как предложение")
+            JSONObject().put("count", found.length()).toString()
         }
     }
 

@@ -169,6 +169,22 @@ if (!Promise.prototype.finally) {
     lastVariant() {
       return lastVariant;
     },
+    // Several different translations; onResult gets {text, route, viaEnglish, note, index} as each is ready.
+    translationVariants(text, from, to, onResult, signal) {
+      if (typeof native.translateVariants !== 'function') return null;
+      return request(id => native.translateVariants(id, text, from, to), (type, value) => {
+        if (type !== 'variant-result') return;
+        try {
+          onResult(JSON.parse(value));
+        } catch (_unused) {}
+      }, signal).promise;
+    },
+    // The user kept another variant: the same text shows it again, and the journal entry gets it.
+    chooseTranslation(text, from, to, translation, variant) {
+      recentTranslations.set(JSON.stringify([from, to, text]), { value: translation, variant: variant || '' });
+      lastVariant = variant || '';
+      if (typeof native.journalChoose === 'function') native.journalChoose(JSON.stringify({ from, to, source: text, translation, variant: variant || '' }));
+    },
     // Comparing models, routes and voices (test build). Absent in older Android builds.
     variants() {
       if (typeof native.variants !== 'function') return null;

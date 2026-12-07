@@ -31,8 +31,30 @@ class Nllb(private val directory: File) {
         return direct(text, src, dst, beam)
     }
 
-    private fun direct(text: String, src: String, dst: String, beam: Boolean): String {
-        if (text.codePoints().noneMatch { Character.isLetter(it) }) return text.trim()
+    /**
+     * Up to [BEAMS] different translations of [text], the usual one first. Beam search runs in both
+     * directions here: its runner-up continuations are the alternatives the user can choose from.
+     */
+    fun variants(text: String, src: String, dst: String, viaEnglish: Boolean): List<String> {
+        require(setOf(src, dst) == setOf("rus", "sna")) { "Неизвестное направление перевода." }
+        require(text.isNotBlank()) { "Нет текста для перевода." }
+        require(text.codePointCount(0, text.length) <= 2000) { "Текст превышает 2000 символов." }
+        if (text.codePoints().noneMatch { Character.isLetter(it) }) return listOf(text.trim())
+        if (viaEnglish) {
+            // A different English wording often leads to a noticeably different final translation.
+            val english = directAll(text, src, ENGLISH, beam = true, allBeams = true)
+            val result = directAll(english.first(), ENGLISH, dst, beam = true, allBeams = true).toMutableList()
+            english.getOrNull(1)?.let { result.add(direct(it, ENGLISH, dst, true)) }
+            return result.distinct()
+        }
+        return directAll(text, src, dst, beam = true, allBeams = true)
+    }
+
+    private fun direct(text: String, src: String, dst: String, beam: Boolean): String =
+        directAll(text, src, dst, beam, allBeams = false).first()
+
+    private fun directAll(text: String, src: String, dst: String, beam: Boolean, allBeams: Boolean): List<String> {
+        if (text.codePoints().noneMatch { Character.isLetter(it) }) return listOf(text.trim())
         val chunks = splitText(text)
         require(chunks.isNotEmpty()) { "Текст не содержит слов для перевода." }
         // Prepare fallback fragments only for sentences containing a link, code or other exact literal.
@@ -49,15 +71,17 @@ class Nllb(private val directory: File) {
                 fragments.getValue(part.text).forEach { jobs[it.text] = it.pieces }
             }
         }
-        if (jobs.keys.none { word -> word.any { it.isLetter() } }) return text.trim()
+        if (jobs.keys.none { word -> word.any { it.isLetter() } }) return listOf(text.trim())
         val config = JSONObject(File(directory, "config.json").readText())
         // The paired FLEURS check favored beam search into Shona and greedy decoding into Russian.
-        val preferBeam = dst == "sna" && beam
+        val preferBeam = (dst == "sna" && beam) || allBeams
         // The decoder serves greedy and beam decoding alike: its output layer runs in INT8 and it
         // returns the next token and the top-4 beam continuations (tools/variants/build_nllb_large.py).
         val decoderFile = File(directory, "decoder.onnx")
         val encoded = linkedMapOf<String, Encoded>()
         val translations = mutableMapOf<String, String>()
+        // Every decoded candidate of a sentence, the chosen one first, for [variants].
+        val alternatives = mutableMapOf<String, List<String>>()
         try {
             session(File(directory, "encoder.onnx")) { encoder ->
                 for ((source, pieces) in jobs) {
@@ -71,22 +95,20 @@ class Nllb(private val directory: File) {
                 run {
                     ModelCache.use(SELECTOR_KEY, SELECTOR_BYTES, ::openSelector) { selector ->
                         fun predict(source: String): String = translations.getOrPut(source) {
-                            val alternatives = generate(decoder, selector, encoded.getValue(source), language(config, dst), pieceCount, preferBeam)
+                            val candidates = generate(decoder, selector, encoded.getValue(source), language(config, dst), pieceCount, preferBeam)
                             val numbers = ShonaTranslationText.numbers(source)
-                            var first = ""
-                            for (candidate in alternatives) {
+                            // The 1.3B model sometimes emits a space before punctuation ("утро . Как").
+                            val decoded = candidates.map { candidate ->
                                 val pieces = candidate.filter { it in 4L..pieceCount }.map { (it - 1L).toInt() }.toIntArray()
-                                // The 1.3B model sometimes emits a space before punctuation ("утро . Как").
-                                val decoded = NativeSentencePiece.decode(tokenizer, pieces).trim()
-                                    .replace(SPACE_BEFORE_PUNCTUATION, "$1")
-                                if (decoded.isEmpty()) continue
-                                if (first.isEmpty()) first = decoded
-                                if (ShonaTranslationText.preserves(source, decoded) && ShonaTranslationText.numbers(decoded) == numbers) {
-                                    return@getOrPut decoded
-                                }
+                                NativeSentencePiece.decode(tokenizer, pieces).trim().replace(SPACE_BEFORE_PUNCTUATION, "$1")
+                            }.filter { it.isNotEmpty() }.distinct()
+                            check(decoded.isNotEmpty()) { "Модель вернула пустой перевод." }
+                            val faithful = decoded.filter {
+                                ShonaTranslationText.preserves(source, it) && ShonaTranslationText.numbers(it) == numbers
                             }
-                            check(first.isNotEmpty()) { "Модель вернула пустой перевод." }
-                            first
+                            val chosen = faithful.firstOrNull() ?: decoded.first()
+                            alternatives[source] = listOf(chosen) + (faithful + decoded).distinct().filter { it != chosen }
+                            chosen
                         }
                         for ((source, parts) in plans) {
                             checkRunning()
@@ -104,9 +126,17 @@ class Nllb(private val directory: File) {
                     }
                 }
                 val byParagraph = chunks.groupBy { it.paragraph }
-                (chunks.first().paragraph..chunks.last().paragraph).joinToString("\n") { index ->
-                    byParagraph[index]?.joinToString(" ") { translations.getValue(it.text) }.orEmpty()
+                // Variant k takes the k-th candidate of every sentence that has one; sentences translated
+                // in fragments (links, code) keep their single translation.
+                fun assemble(k: Int) = (chunks.first().paragraph..chunks.last().paragraph).joinToString("\n") { index ->
+                    byParagraph[index]?.joinToString(" ") { chunk ->
+                        val usual = translations.getValue(chunk.text)
+                        val options = alternatives[chunk.text]
+                        if (k == 0 || options == null || options.first() != usual) usual else options.getOrElse(k) { usual }
+                    }.orEmpty()
                 }
+                val count = if (allBeams) alternatives.values.maxOfOrNull { it.size } ?: 1 else 1
+                (0 until count).map(::assemble).distinct()
             }
         } finally {
             encoded.values.forEach { it.close() }
