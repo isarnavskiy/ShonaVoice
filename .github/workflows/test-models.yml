@@ -209,6 +209,28 @@ jobs:
             piper-ru-*.onnx piper-ru-*.tokens.txt sample-piper-ru-*.wav espeak-ng-data.zip gigaam-ru.onnx gigaam-ru.tokens.txt voices-check.txt
           gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber pack-voices.json
 
+  whisper:
+    # Whisper tiny (OpenAI, MIT) in sherpa-onnx packaging: tells Russian speech from Shona, so the app
+    # can warn when the chosen direction does not match what is being said.
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mirror Whisper tiny for spoken language identification
+        run: |
+          if [ "${{ inputs.force }}" != "true" ] && gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" --json assets \
+               -q '.assets[].name' | grep -qx 'whisper-tiny-decoder.int8.onnx'; then
+            echo "Already published"; exit 0
+          fi
+          curl -fsSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2" | tar xj
+          cd sherpa-onnx-whisper-tiny
+          cp tiny-encoder.int8.onnx ../whisper-tiny-encoder.int8.onnx
+          cp tiny-decoder.int8.onnx ../whisper-tiny-decoder.int8.onnx
+          cp tiny-tokens.txt ../whisper-tiny-tokens.txt
+          cd ..
+          sha256sum whisper-tiny-*
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber whisper-tiny-encoder.int8.onnx \
+            whisper-tiny-decoder.int8.onnx whisper-tiny-tokens.txt
+
   catalog:
     needs: [release, nllb, voices]
     if: always() && needs.release.result == 'success'
