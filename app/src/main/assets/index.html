@@ -479,6 +479,19 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
 .compare-panel { margin-top: 10px; padding: 12px 15px; }
 .compare-panel .sec-head h2 { font-size: .95rem; }
 .compare-status { color: var(--muted); font-size: .8rem; line-height: 1.4; margin: 6px 0 0; }
+.variants-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border-radius: 20px; border: 1px solid var(--divider); color: var(--accent); font-size: .86rem; font-weight: 620; }
+.variants-btn:disabled { opacity: .45; }
+#compareList { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.variant-card { display: grid; grid-template-columns: 28px minmax(0, 1fr) 40px; align-items: start; gap: 10px; width: 100%; text-align: left; padding: 10px 6px 10px 10px; border-radius: 14px; border: 1px solid var(--divider); background: var(--result); overflow-wrap: anywhere; }
+.variant-card .badge { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--tint); color: var(--accent); font-size: .82rem; font-weight: 700; }
+.variant-card .body { display: flex; flex-direction: column; gap: 3px; padding-top: 3px; }
+.variant-card .text { font-size: 1.04rem; line-height: 1.38; white-space: pre-wrap; }
+.variant-card small { color: var(--subtle); font-size: .72rem; }
+.variant-card .say { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; color: var(--icon); }
+.variant-card .say .ico { width: 20px; height: 20px; }
+.variant-card[data-chosen="true"] { border: 1.5px solid var(--accent); background: var(--tint); }
+.variant-card[data-chosen="true"] .badge { background: var(--accent); color: var(--accent-text); }
+.compare-status { margin: 4px 0 0; }
 .variant-row { border-top: 1px solid var(--divider); padding: 9px 0; overflow-wrap: anywhere; margin-top: 8px; }
 .variant-row .head { display: flex; gap: 8px; align-items: baseline; color: var(--subtle); font-size: .74rem; font-variant-numeric: tabular-nums; }
 .variant-row .head strong { color: var(--text); font-weight: 650; }
@@ -546,9 +559,9 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
         </div>
       </section>
       <div class="lang-alert" id="langHint" role="alert" hidden><p></p><div class="lang-alert-tools"><button type="button" class="primary" id="langHintFix"></button><button type="button" class="linkbtn" id="langHintKeep">Оставить</button></div></div>
-      <div class="compare-bar" id="compareBar" hidden><button type="button" class="linkbtn" id="compare">Сравнить варианты перевода</button></div>
+      <div class="compare-bar" id="compareBar" hidden><button type="button" class="variants-btn" id="compare">Другие варианты перевода</button></div>
       <section id="comparePanel" class="compare-panel surface" aria-labelledby="compareTitle" hidden>
-        <div class="sec-head"><h2 id="compareTitle">Сравнение вариантов</h2><button type="button" class="linkbtn" id="compareClose"><i data-i="x"></i>Скрыть</button></div>
+        <div class="sec-head"><h2 id="compareTitle">Варианты перевода</h2><button type="button" class="linkbtn" id="compareClose"><i data-i="x"></i>Скрыть</button></div>
         <p class="compare-status" id="compareStatus" role="status"></p>
         <div id="compareList"></div>
       </section>
@@ -1121,6 +1134,8 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     request = null;
     pending = false;
     clipBusy = false;
+    // Variants belong to the translation they were found for.
+    if (typeof closeVariants === 'function' && !$('comparePanel').hidden) closeVariants();
   }
   function row() {
     return {
@@ -1147,7 +1162,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     $('live').disabled = !liveJob && (phase !== 'idle' || pending);
     for (const id of ['srcLang', 'dstLang', 'swap', 'modePhrase', 'modeTalk']) $(id).disabled = voiceBusy;
     $('copy').disabled = $('save').disabled = $('listen').disabled = !result || voiceBusy || pending;
-    $('compare').disabled = !compareJob && (!val.trim() || voiceBusy || pending);
+    $('compare').disabled = !compareJob && (!val.trim() || !result || voiceBusy || pending);
     $('clear').disabled = !val || voiceBusy;
     const count = units(val).length;
     $('counter').textContent = count + ' / ' + MAX_INPUT;
@@ -3004,7 +3019,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
   function renderVariants(info) {
     variantInfo = info && Array.isArray(info.ruVoices) ? info : null;
     document.querySelectorAll('.needs-variants').forEach(n => n.hidden = !variantInfo);
-    $('compareBar').hidden = !variantInfo;
+    $('compareBar').hidden = !(device && device.translationVariants);
     if (!variantInfo) return;
     for (const id of ['routeSnRu', 'routeRuSn']) {
       $(id).value = loadPreference(id, variantDefaults[id]);
@@ -3107,60 +3122,66 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
       if (token === soundToken) speechStop();
     }
   };
-  function variantRow(item, src, dst, sourceText) {
-    const row = document.createElement('div');
-    row.className = 'variant-row' + (item.error ? ' error' : '');
-    row.dataset.current = String((item.viaEnglish ? 'pivot' : 'direct') === effectiveVariants[src === 'sn' ? 'routeSnRu' : 'routeRuSn']);
-    const head = document.createElement('div'),
-      name = document.createElement('strong'),
-      route = document.createElement('span'),
-      ms = document.createElement('span'),
-      text = document.createElement('div'),
-      tools = document.createElement('div');
-    head.className = 'head';
-    name.textContent = item.model;
-    route.textContent = item.route + (row.dataset.current === 'true' ? ' · выбран' : '');
-    ms.className = 'ms';
-    ms.textContent = seconds(item.ms) + (item.loadMs >= 300 ? ', из них загрузка ' + seconds(item.loadMs) : '');
-    head.append(name, route, ms);
+  // ---- Several translations of one text: tap one to keep it ----
+  let variantFor = null;
+  function variantCard(item, number) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'variant-card';
+    card.dataset.text = item.text;
+    const badge = document.createElement('span'),
+      body = document.createElement('span'),
+      text = document.createElement('span'),
+      note = document.createElement('small'),
+      say = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = String(number);
     text.className = 'text';
-    text.lang = dst;
-    text.textContent = item.error || item.text;
-    tools.className = 'row-tools';
-    row.append(head, text);
-    if (!item.error) {
-      const say = document.createElement('button'),
-        pick = document.createElement('button');
-      say.type = pick.type = 'button';
-      say.className = pick.className = 'linkbtn';
-      say.textContent = 'Озвучить';
-      say.onclick = async () => {
-        speechStop();
-        try {
-          await device.speak(item.text, dst, dst === 'sn' ? $('shonaVoice').value : currentRuVoice());
-        } catch (e) {
-          if (e.name !== 'AbortError') $('compareStatus').textContent = e.message;
-        }
-      };
-      pick.textContent = 'Сделать основным';
-      pick.onclick = () => {
-        const routeKey = src === 'sn' ? 'routeSnRu' : 'routeRuSn';
-        store(routeKey, item.viaEnglish ? 'pivot' : 'direct');
-        refreshVariants();
-        prepareModels();
-        $('compareList').querySelectorAll('.variant-row').forEach(r => {
-          r.dataset.current = String(r === row);
-        });
-        if ($('input').value.trim() === sourceText) {
-          setResult(item.text);
-          showVariant(item.model + ' · ' + item.route);
-        }
-        $('compareStatus').textContent = 'Этот вариант теперь используется для ' + (src === 'sn' ? 'шона → русский' : 'русский → шона') + '.';
-      };
-      tools.append(say, pick);
-      row.append(tools);
-    }
-    return row;
+    text.lang = variantFor.dst;
+    text.textContent = item.text;
+    note.className = 'tech-info';
+    note.textContent = item.route + (item.note ? ' · ' + item.note : '');
+    body.className = 'body';
+    body.append(text, note);
+    say.className = 'say';
+    say.setAttribute('role', 'button');
+    say.setAttribute('aria-label', 'Озвучить вариант ' + number);
+    say.innerHTML = icon('sound');
+    say.onclick = async event => {
+      event.stopPropagation();
+      speechStop();
+      try {
+        await device.speak(item.text, variantFor.dst, variantFor.dst === 'sn' ? $('shonaVoice').value : currentRuVoice());
+      } catch (e) {
+        if (e.name !== 'AbortError') $('compareStatus').textContent = e.message;
+      }
+    };
+    card.append(badge, body, say);
+    card.onclick = () => chooseVariant(item, number);
+    return card;
+  }
+  function markChosen() {
+    $('compareList').querySelectorAll('.variant-card').forEach(card => {
+      const on = card.dataset.text === result;
+      card.dataset.chosen = String(on);
+      card.setAttribute('aria-pressed', String(on));
+    });
+  }
+  function chooseVariant(item, number) {
+    if (!variantFor || $('input').value.trim() !== variantFor.text || from !== variantFor.src) return;
+    speechStop();
+    const label = Variants_label(item);
+    setResult(item.text);
+    showVariant(label);
+    device.chooseTranslation(variantFor.text, variantFor.src, variantFor.dst, item.text, label);
+    markChosen();
+    $('compareStatus').textContent = 'Оставлен вариант ' + number + (hintsOn() ? '. Он сохранён в журнале вместо прежнего.' : '.');
+  }
+  const Variants_label = item => (variantInfo && variantInfo.translator || 'NLLB 1.3B') + ' · ' + item.route + (item.note ? ' · ' + item.note : '') + ' · выбран вручную';
+  function closeVariants() {
+    if (compareJob) compareJob.abort();
+    $('comparePanel').hidden = true;
+    variantFor = null;
   }
   $('compare').onclick = async () => {
     if (compareJob) {
@@ -3168,35 +3189,39 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
       return;
     }
     const text = $('input').value.trim();
-    if (!text || !device || !device.compare) return;
+    if (!text || !result || !device || !device.translationVariants) return;
     speechStop();
     const list = $('compareList');
     list.replaceChildren();
+    variantFor = { text, src: from, dst: dest() };
     $('comparePanel').hidden = false;
     const ctrl = new AbortController();
     compareJob = ctrl;
-    $('compare').textContent = 'Остановить сравнение';
+    $('compare').textContent = 'Остановить поиск вариантов';
     controls();
-    $('compareStatus').textContent = 'Перевожу напрямую и через английский…';
-    const src = from,
-      dst = dest();
+    $('compareStatus').textContent = 'Ищу варианты… Первый появится через несколько секунд.';
+    let count = 0;
     try {
-      await device.compare(text, src, dst, item => list.append(variantRow(item, src, dst, text)), ctrl.signal);
-      $('compareStatus').textContent = 'Готово. Время включает загрузку модели, если её ещё не было в памяти. При повторном сравнении видно чистое время перевода.';
+      const done = device.translationVariants(text, variantFor.src, variantFor.dst, item => {
+        if (!variantFor || variantFor.text !== text) return;
+        list.append(variantCard(item, ++count));
+        markChosen();
+        $('compareStatus').textContent = 'Найдено вариантов: ' + count + '. Ищу ещё…';
+      }, ctrl.signal);
+      if (!done) throw new Error('Эта версия приложения не умеет искать варианты.');
+      await done;
+      $('compareStatus').textContent = count > 1 ? 'Вариантов: ' + count + '. Нажмите на подходящий, чтобы оставить его.' : 'Других вариантов модель не нашла.';
     } catch (e) {
-      $('compareStatus').textContent = e.name === 'AbortError' ? 'Сравнение остановлено.' : e.message;
+      $('compareStatus').textContent = e.name === 'AbortError' ? (count ? 'Поиск остановлен. Вариантов: ' + count + '.' : 'Поиск остановлен.') : e.message;
     } finally {
       if (compareJob === ctrl) {
         compareJob = null;
-        $('compare').textContent = 'Сравнить варианты перевода';
+        $('compare').textContent = 'Другие варианты перевода';
         controls();
       }
     }
   };
-  $('compareClose').onclick = () => {
-    if (compareJob) compareJob.abort();
-    $('comparePanel').hidden = true;
-  };
+  $('compareClose').onclick = closeVariants;
   $('recorded').onplay = () => speechStop();
   window.addEventListener('pagehide', () => {
     invalidate();

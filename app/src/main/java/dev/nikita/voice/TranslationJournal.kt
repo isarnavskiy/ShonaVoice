@@ -37,6 +37,28 @@ internal class TranslationJournal(private val file: File) {
             e.optString("translation"), e.optString("mode", "text"), e.optString("variant"), e.optString("recording"))
     }
 
+    /**
+     * The user picked another variant: the newest entry with the same direction and source gets
+     * {translation} instead. {from, to, source, translation, variant?}.
+     */
+    @Synchronized
+    fun choose(choice: JSONObject) {
+        if (!file.isFile) return
+        val lines = file.readLines().toMutableList()
+        for (i in lines.indices.reversed()) {
+            val entry = runCatching { JSONObject(lines[i]) }.getOrNull() ?: continue
+            if (entry.optString("source") != choice.optString("source") || entry.optString("from") != choice.optString("from") ||
+                entry.optString("to") != choice.optString("to")) continue
+            entry.put("translation", choice.optString("translation").take(8000))
+            choice.optString("variant").takeIf { it.isNotBlank() }?.let { entry.put("variant", it.take(200)) }
+            lines[i] = entry.toString()
+            val temp = File(file.path + ".tmp")
+            temp.writeText(lines.joinToString("") { it + "\n" })
+            if (!temp.renameTo(file)) { file.delete(); temp.renameTo(file) }
+            return
+        }
+    }
+
     /** Newest first. */
     @Synchronized
     fun read(limit: Int = 5000): JSONArray {
