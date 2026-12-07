@@ -1,0 +1,289 @@
+package dev.nikita.voice
+
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.Executors
+
+/**
+ * Saved voice recordings: every continuous talk and every voice phrase, kept in app storage so they
+ * can be played again, downloaded or shared. A recording is written as WAV while the microphone
+ * runs (its header is updated every few seconds, so a crash keeps what was recorded) and then
+ * compressed to AAC (.m4a, about 15 MB per hour) on a background thread. If compression fails,
+ * the WAV stays.
+ *
+ * Each recording has <id>.json with its time, direction, duration and file name.
+ */
+internal class Recordings(private val folder: File) {
+    private val converter = Executors.newSingleThreadExecutor()
+    private val created = System.currentTimeMillis()
+
+    init {
+        // Finish recordings interrupted by a crash or a killed process.
+        converter.execute { runCatching { recover() } }
+    }
+
+    /** Streams PCM16 mono into a WAV file. Write from one thread. */
+    inner class Writer(val id: String, val rate: Int, private val meta: JSONObject) {
+        private val file = File(folder, "$id.wav")
+        private val out = RandomAccessFile(file, "rw")
+        private val buffer = ByteBuffer.allocate(64 * 1024).order(ByteOrder.LITTLE_ENDIAN)
+        private var dataBytes = 0L
+        private var lastHeader = 0L
+        @Volatile private var closed = false
+
+        init {
+            out.setLength(0)
+            out.write(wavHeader(rate, 0))
+            meta.put("file", file.name).put("rate", rate)
+            writeMeta(id, meta)
+        }
+
+        val millis: Long get() = dataBytes * 1000 / (2L * rate)
+
+        fun write(samples: ShortArray, count: Int = samples.size) {
+            if (closed) return
+            try {
+                for (i in 0 until count) {
+                    if (buffer.remaining() < 2) drain()
+                    buffer.putShort(samples[i])
+                }
+                if (dataBytes + buffer.position() - lastHeader >= 4L * rate * 2) {
+                    drain()
+                    patchHeader()
+                    lastHeader = dataBytes
+                }
+            } catch (e: Exception) {
+                // A full disk must not stop the translation: the recording just ends here.
+                Log.w("ShonaVoice", "Recording stopped", e)
+                close()
+            }
+        }
+
+        private fun drain() {
+            out.write(buffer.array(), 0, buffer.position())
+            dataBytes += buffer.position()
+            buffer.clear()
+        }
+
+        private fun patchHeader() {
+            out.seek(0)
+            out.write(wavHeader(rate, dataBytes))
+            out.seek(out.length())
+        }
+
+        /** Closes the file, saves the duration and compresses the recording in the background. */
+        fun finish(extra: JSONObject.() -> Unit = {}): String? {
+            if (!closed) runCatching { drain() }
+            close()
+            if (dataBytes < rate / 2) { // Less than a quarter of a second: nothing worth keeping.
+                delete(id)
+                return null
+            }
+            meta.put("ms", millis).put("bytes", file.length())
+            meta.extra()
+            writeMeta(id, meta)
+            converter.execute { compress(id) }
+            return id
+        }
+
+        private fun close() {
+            if (closed) return
+            closed = true
+            runCatching { patchHeader() }
+            runCatching { out.close() }
+        }
+    }
+
+    /** Starts a recording. [mode] is "live" or "voice"; [from] and [to] are "ru" or "sn". */
+    fun begin(mode: String, from: String, to: String, rate: Int): Writer? = try {
+        folder.mkdirs()
+        val at = System.currentTimeMillis()
+        val id = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(java.util.Date(at)) +
+            "-" + (at % 1000).toString().padStart(3, '0')
+        Writer(id, rate, JSONObject().put("id", id).put("at", at).put("mode", mode).put("from", from).put("to", to))
+    } catch (e: Exception) {
+        Log.w("ShonaVoice", "Recording not started", e)
+        null
+    }
+
+    /** Saves a finished 16 kHz clip of a voice phrase. Returns its id. */
+    fun saveClip(samples: FloatArray, from: String, to: String): String? {
+        val writer = begin("voice", from, to, 16_000) ?: return null
+        writer.write(ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() })
+        return writer.finish()
+    }
+
+    @Synchronized
+    private fun writeMeta(id: String, meta: JSONObject) {
+        val target = File(folder, "$id.json")
+        val temp = File(folder, "$id.json.tmp")
+        temp.writeText(meta.toString())
+        if (!temp.renameTo(target)) { target.delete(); temp.renameTo(target) }
+    }
+
+    @Synchronized
+    fun meta(id: String): JSONObject? {
+        if (!valid(id)) return null
+        val file = File(folder, "$id.json")
+        return if (file.isFile) runCatching { JSONObject(file.readText()) }.getOrNull() else null
+    }
+
+    /** The audio file of a recording, or null. */
+    fun file(id: String): File? {
+        val name = meta(id)?.optString("file") ?: return null
+        return File(folder, name).takeIf { it.isFile }
+    }
+
+    /** All recordings, newest first. */
+    fun list(): JSONArray {
+        val items = (folder.listFiles { f -> f.name.endsWith(".json") } ?: emptyArray())
+            .mapNotNull { runCatching { JSONObject(it.readText()) }.getOrNull() }
+            .filter { File(folder, it.optString("file")).isFile }
+            .sortedByDescending { it.optLong("at") }
+        return JSONArray().also { array -> items.forEach { array.put(it) } }
+    }
+
+    fun totalBytes(): Long = (folder.listFiles() ?: emptyArray()).sumOf { it.length() }
+
+    @Synchronized
+    fun delete(id: String) {
+        if (!valid(id)) return
+        for (ext in listOf(".wav", ".m4a", ".m4a.part", ".json", ".json.tmp")) File(folder, id + ext).delete()
+    }
+
+    @Synchronized
+    fun deleteAll() {
+        folder.listFiles()?.forEach { it.delete() }
+    }
+
+    private fun valid(id: String) = id.matches(Regex("[0-9A-Za-z-]{1,64}"))
+
+    private fun recover() {
+        for (wav in folder.listFiles { f -> f.name.endsWith(".wav") } ?: emptyArray()) {
+            val id = wav.name.removeSuffix(".wav")
+            val meta = meta(id) ?: continue
+            // Recordings of this launch are still being written; failed compressions are not retried.
+            if (meta.optLong("at") >= created || meta.optBoolean("keepWav")) continue
+            val rate = meta.optInt("rate", 16_000)
+            val data = (wav.length() - 44).coerceAtLeast(0)
+            if (data < rate) { delete(id); continue }
+            RandomAccessFile(wav, "rw").use { it.seek(0); it.write(wavHeader(rate, data)) }
+            meta.put("ms", data * 1000 / (2L * rate)).put("bytes", wav.length())
+            writeMeta(id, meta)
+            compress(id)
+        }
+    }
+
+    /** WAV to AAC in .m4a. Keeps the WAV if anything goes wrong. */
+    private fun compress(id: String) {
+        val meta = meta(id) ?: return
+        val wav = File(folder, "$id.wav")
+        if (!wav.isFile) return
+        val part = File(folder, "$id.m4a.part")
+        val m4a = File(folder, "$id.m4a")
+        try {
+            encodeAac(wav, part, meta.optInt("rate", 16_000))
+            check(part.length() > 0 && part.renameTo(m4a))
+            meta.put("file", m4a.name).put("bytes", m4a.length())
+            writeMeta(id, meta)
+            wav.delete()
+        } catch (e: Exception) {
+            Log.w("ShonaVoice", "Recording kept as WAV", e)
+            part.delete()
+            meta.put("keepWav", true)
+            writeMeta(id, meta)
+        }
+    }
+
+    companion object {
+        fun wavHeader(rate: Int, dataBytes: Long): ByteArray {
+            val size = dataBytes.coerceAtMost(0xFFFFFFFFL - 36)
+            val b = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+            b.put("RIFF".toByteArray()).putInt((36 + size).toInt()).put("WAVE".toByteArray())
+            b.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2)
+            b.putShort(2).putShort(16).put("data".toByteArray()).putInt(size.toInt())
+            return b.array()
+        }
+
+        /** Mono PCM16 WAV (44-byte header) to AAC-LC in an MPEG-4 container. */
+        fun encodeAac(wav: File, target: File, rate: Int) {
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, 1).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, if (rate <= 16_000) 32_000 else 48_000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16 * 1024)
+            }
+            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            var muxer: MediaMuxer? = null
+            var muxing = false
+            try {
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                codec.start()
+                muxer = MediaMuxer(target.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                var track = -1
+                val info = MediaCodec.BufferInfo()
+                RandomAccessFile(wav, "r").use { input ->
+                    input.seek(44)
+                    val total = input.length() - 44
+                    var read = 0L
+                    var inputDone = false
+                    var outputDone = false
+                    val chunk = ByteArray(8 * 1024)
+                    while (!outputDone) {
+                        if (!inputDone) {
+                            val index = codec.dequeueInputBuffer(10_000)
+                            if (index >= 0) {
+                                val buffer = codec.getInputBuffer(index)!!
+                                buffer.clear()
+                                val want = minOf(chunk.size.toLong(), buffer.remaining().toLong(), total - read).toInt() and 1.inv()
+                                val n = if (want > 0) input.read(chunk, 0, want) else -1
+                                val time = read / 2 * 1_000_000L / rate
+                                if (n <= 0) {
+                                    codec.queueInputBuffer(index, 0, 0, time, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    inputDone = true
+                                } else {
+                                    buffer.put(chunk, 0, n)
+                                    codec.queueInputBuffer(index, 0, n, time, 0)
+                                    read += n
+                                }
+                            }
+                        }
+                        val out = codec.dequeueOutputBuffer(info, 10_000)
+                        when {
+                            out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                track = muxer.addTrack(codec.outputFormat)
+                                muxer.start()
+                                muxing = true
+                            }
+                            out >= 0 -> {
+                                val data = codec.getOutputBuffer(out)!!
+                                val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                                if (!config && info.size > 0 && muxing) {
+                                    data.position(info.offset)
+                                    data.limit(info.offset + info.size)
+                                    muxer.writeSampleData(track, data, info)
+                                }
+                                codec.releaseOutputBuffer(out, false)
+                                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                            }
+                        }
+                    }
+                }
+                check(muxing) { "Кодировщик не выдал звук." }
+            } finally {
+                runCatching { codec.stop() }
+                runCatching { codec.release() }
+                if (muxing) runCatching { muxer?.stop() }
+                runCatching { muxer?.release() }
+            }
+        }
+    }
+}

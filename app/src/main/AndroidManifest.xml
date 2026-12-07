@@ -11,6 +11,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Shares a saved recording with the app the user picks; not exported, access only by a granted URI. -->
+        <provider android:name="dev.nikita.voice.RecordingProvider" android:authorities="${applicationId}.recordings" android:exported="false" android:grantUriPermissions="true" />
         <activity android:name="dev.nikita.voice.MainActivity" android:exported="false" android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize" android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

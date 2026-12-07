@@ -62,6 +62,17 @@ internal class DeviceBridge(private val activity: MainActivity) {
         activity.runOnUiThread { activity.downloadAction(action, packId) }
     @JavascriptInterface fun compare(id: Int, text: String, from: String, to: String) =
         activity.runOnUiThread { activity.compare(id, text, from, to) }
+    // Saved recordings: list, play (whole or one phrase), share, download and delete.
+    @JavascriptInterface fun journalAddEntry(json: String) = runCatching { activity.journal.addJson(json) }.isSuccess
+    @JavascriptInterface fun recordingsList(): String = activity.recordingsJson()
+    @JavascriptInterface fun recordingPlay(id: String, key: String, fromMs: Double, toMs: Double) =
+        activity.runOnUiThread { activity.playRecording(id, key, fromMs.toLong(), toMs.toLong()) }
+    @JavascriptInterface fun recordingStop() = activity.runOnUiThread { activity.player.stop() }
+    @JavascriptInterface fun recordingShare(id: String, text: String) = activity.runOnUiThread { activity.shareRecording(id, text) }
+    @JavascriptInterface fun recordingDownload(id: String, text: String): String = activity.downloadRecording(id, text)
+    @JavascriptInterface fun recordingDelete(id: String) { activity.recordings.delete(id) }
+    @JavascriptInterface fun recordingDeleteAll() { activity.recordings.deleteAll() }
+    @JavascriptInterface fun setLiveDrafts(enabled: Boolean) { MainActivity.liveDrafts = enabled }
 }
 
 class MainActivity : Activity() {
@@ -74,6 +85,8 @@ class MainActivity : Activity() {
         private var preparing = false // Read and written on the UI thread.
         /** One translation candidate instead of three into Shona. Set from the settings screen. */
         @Volatile var fastTranslation = false
+        /** Show what is being said, and its rough translation, before the phrase ends. */
+        @Volatile var liveDrafts = true
     }
     private class Operation(val id: Int) {
         @Volatile var cancelled = false
@@ -86,6 +99,13 @@ class MainActivity : Activity() {
         @Volatile var measuredFrom = 0L
         var liveTarget: String? = null
         var live: LiveCapture? = null
+        /** The talk being saved; written on the capture thread. */
+        @Volatile var writer: Recordings.Writer? = null
+        @Volatile var phrases = 0
+        /** A draft recognition is queued or running. Read and written on the UI thread. */
+        var drafting = false
+        var draftChunk = -1
+        var draftSeconds = 0.0
     }
 
     private lateinit var screen: ConversationScreen
@@ -95,6 +115,8 @@ class MainActivity : Activity() {
     private var permissionOp: Operation? = null
     private var nextPreparation: Triple<String, String, String>? = null
     internal val journal by lazy { TranslationJournal(File(filesDir, "journal.jsonl")) }
+    internal val recordings by lazy { Recordings(File(filesDir, "recordings")) }
+    internal val player by lazy { RecordingPlayer { state -> if (!isDestroyed) screen.send(0, "playback", state.toString()) } }
     /** NLLB 1.3B, GigaAM and the Piper voices, downloaded on first launch (see BootstrapActivity). */
     private val downloads: ModelDownloads? by lazy { ModelDownloads.get(applicationContext) }
     private val downloadListener: () -> Unit = {
@@ -125,6 +147,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         foreground = false
         active?.let { end(it, "Операция остановлена.") }
+        player.stop()
         screen.onPause()
         super.onStop()
     }
@@ -412,6 +435,7 @@ class MainActivity : Activity() {
     }
 
     internal fun speak(id: Int, text: String, lang: String, voiceId: String = "") {
+        player.stop() // The microphone or the voice would compete with a playing recording.
         val op = newOperation(id) ?: return
         val path = root()
         if (path == null) { end(op, "Хранилище приложения недоступно."); return }
@@ -438,6 +462,7 @@ class MainActivity : Activity() {
     }
 
     internal fun record(id: Int, lang: String) {
+        player.stop() // The microphone or the voice would compete with a playing recording.
         val op = newOperation(id) ?: return
         if (lang != "ru" && lang != "sn") { end(op, "Неизвестный язык записи."); return }
         op.inputLanguage = language(lang)
@@ -481,6 +506,10 @@ class MainActivity : Activity() {
                     op.measuredFrom = SystemClock.elapsedRealtime()
                     val clip = encodeWav(pcm)
                     runOnUiThread { if (active === op) screen.send(op.id, "audio", clip) }
+                    // Keep the phrase with the other recordings, so it can be downloaded and shared.
+                    recordings.saveClip(pcm, code(op.inputLanguage!!), "")?.let { saved ->
+                        runOnUiThread { if (active === op) screen.send(op.id, "recording-saved", saved) }
+                    }
                     pcm
                 }.trim().also {
                     require(it.isNotBlank()) { "Не удалось разобрать речь. Повторите запись или введите текст." }
@@ -516,6 +545,7 @@ class MainActivity : Activity() {
      * translated while the next one is being recorded, and each result is added to the journal.
      */
     internal fun live(id: Int, from: String, to: String) {
+        player.stop() // The microphone or the voice would compete with a playing recording.
         val op = newOperation(id) ?: return
         val src = runCatching { language(from) }.getOrNull()
         val dst = runCatching { language(to) }.getOrNull()
@@ -539,7 +569,19 @@ class MainActivity : Activity() {
         val builtIn = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
         val capture = LiveCapture(
             preferredInput = builtIn,
-            onSegment = { pcm, marks, rate -> processSegment(op, path, src, dst, pcm, marks, rate, pending) },
+            onSegment = { pcm, marks, rate, start -> processSegment(op, path, src, dst, pcm, marks, rate, start, pending) },
+            onOpened = { rate ->
+                val writer = recordings.begin("live", code(src), code(dst), rate)
+                op.writer = writer
+                if (writer != null) runOnUiThread { if (active === op) screen.send(op.id, "live-recording", writer.id) }
+            },
+            onAudio = { frame -> op.writer?.write(frame) },
+            onAudioEnd = {
+                val writer = op.writer
+                op.writer = null
+                val saved = writer?.finish { put("phrases", op.phrases) }
+                if (saved != null) runOnUiThread { if (!isDestroyed) screen.send(0, "recordings-changed", saved) }
+            },
             onSpeech = { speaking ->
                 runOnUiThread { if (active === op) screen.send(op.id, "live-state", if (speaking) "speech" else "listening") }
             },
@@ -561,6 +603,7 @@ class MainActivity : Activity() {
             override fun run() {
                 if (active !== op || op.live !== capture) return
                 screen.send(op.id, "live-chunk", "%.1f".format(java.util.Locale.ROOT, capture.chunkSeconds()))
+                draft(op, path, src, dst, capture, pending)
                 screen.postDelayed(this, 500)
             }
         }
@@ -596,10 +639,66 @@ class MainActivity : Activity() {
         return pieces
     }
 
+    /**
+     * While the speaker is still talking and nothing waits for translation, recognize the phrase so
+     * far and show it, with a quick translation, as a draft. Phrases that are finished always come first.
+     */
+    private fun draft(op: Operation, path: File, src: String, dst: String, capture: LiveCapture, pending: AtomicInteger) {
+        if (!liveDrafts || op.drafting || pending.get() > 0 || op.cancelled) return
+        val (pcm, chunk) = capture.snapshot(1.5) ?: return
+        val rate = capture.sampleRate
+        if (rate <= 0) return
+        val seconds = pcm.size.toDouble() / rate
+        if (chunk == op.draftChunk && seconds - op.draftSeconds < 1.0) return
+        op.drafting = true
+        op.draftChunk = chunk
+        op.draftSeconds = seconds
+        fun current() = !op.cancelled && active === op && pending.get() == 0 && capture.phrasesDone() == chunk
+        worker.execute {
+            try {
+                if (!current()) return@execute
+                val audio = Resampler.to16k(pcm, pcm.size, rate)
+                val raw = recognize(path, src) { audio }.trim()
+                if (raw.isEmpty() || !SpeechFilter.plausible(raw, src, seconds) || !current()) return@execute
+                val text = sentence(if (src == "rus") SpeechFilter.fixRussian(raw) else raw)
+                val event = JSONObject().put("chunk", chunk).put("source", text)
+                runOnUiThread { if (active === op) screen.send(op.id, "live-draft", event.toString()) }
+                if (!current()) return@execute
+                // A quick single-candidate translation: the final one replaces it when the phrase ends.
+                val translation = translator().translate(text, src, dst, beam = false, viaEnglish = Variants.viaEnglish(src, dst)).trim()
+                if (translation.isEmpty() || capture.phrasesDone() != chunk || op.cancelled) return@execute
+                event.put("translation", translation)
+                runOnUiThread { if (active === op) screen.send(op.id, "live-draft", event.toString()) }
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (e: Exception) {
+                Log.w("ShonaVoice", "Draft skipped", e)
+            } catch (e: OutOfMemoryError) {
+                ModelCache.clear()
+            } finally {
+                runOnUiThread { op.drafting = false }
+            }
+        }
+    }
+
     private fun processSegment(op: Operation, path: File, src: String, dst: String, pcm: ShortArray, marks: IntArray,
-                               rate: Int, pending: AtomicInteger) {
+                               rate: Int, start: Long, pending: AtomicInteger) {
+        val seq = op.phrases++
+        // Where the phrase is in the saved recording; pauses inside it are shortened, so its length is approximate.
+        val offsetMs = start * 1000 / rate
+        val lengthMs = pcm.size * 1000L / rate
+        val recording = op.writer?.id ?: ""
         pending.incrementAndGet()
-        runOnUiThread { if (active === op) screen.send(op.id, "live-queue", pending.get().toString()) }
+        val placeholder = JSONObject().put("seq", seq).put("offsetMs", offsetMs).put("lengthMs", lengthMs)
+            .put("seconds", pcm.size.toDouble() / rate).put("recording", recording)
+            // Runs before the segmenter counts this chunk, so this is the number its drafts carried.
+            .put("chunk", op.live?.phrasesDone() ?: -1)
+        runOnUiThread {
+            if (active === op) {
+                screen.send(op.id, "live-queue", pending.get().toString())
+                screen.send(op.id, "live-phrase", placeholder.toString())
+            }
+        }
         worker.execute {
             try {
                 if (op.cancelled) return@execute
@@ -618,25 +717,36 @@ class MainActivity : Activity() {
                     else if (src == "rus") SpeechFilter.fixRussian(raw) else raw
                 }
                 val recognized = SystemClock.elapsedRealtime()
-                if (texts.isEmpty() || op.cancelled) return@execute
+                if (texts.isEmpty() || op.cancelled) {
+                    // Noise or breathing: take the placeholder away.
+                    runOnUiThread { if (active === op) screen.send(op.id, "live-drop", seq.toString()) }
+                    return@execute
+                }
                 // The recognizer gives no punctuation. Each phrase ends at a pause, so it becomes a sentence:
                 // run-on input makes the translator merge or skip whole phrases.
                 val sentences = texts.map(::sentence)
                 val via = Variants.viaEnglish(src, dst)
                 val variant = Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via) + " · " + recognizerLabel(src)
+                val text = sentences.joinToString(" ")
+                // The recognized text shows at once; the translation follows sentence by sentence.
+                val heard = JSONObject().put("seq", seq).put("source", text)
+                runOnUiThread { if (active === op) screen.send(op.id, "live-source", heard.toString()) }
                 val translator = translator()
                 val parts = mutableListOf<String>()
                 for (sentence in sentences) {
                     if (op.cancelled) return@execute
                     parts.add(translator.translate(sentence, src, dst, beam = !fastTranslation, viaEnglish = via).trim())
+                    if (parts.size < sentences.size) {
+                        val partial = JSONObject().put("seq", seq).put("source", text).put("translation", parts.joinToString(" "))
+                        runOnUiThread { if (active === op) screen.send(op.id, "live-source", partial.toString()) }
+                    }
                 }
                 val translation = parts.joinToString(" ")
-                val text = sentences.joinToString(" ")
                 val done = SystemClock.elapsedRealtime()
                 val at = System.currentTimeMillis()
-                journal.add(at, code(src), code(dst), text, translation, "live", variant)
-                val event = JSONObject().put("source", text).put("translation", translation).put("at", at)
-                    .put("variant", variant)
+                journal.add(at, code(src), code(dst), text, translation, "live", variant, recording, offsetMs, lengthMs)
+                val event = JSONObject().put("seq", seq).put("source", text).put("translation", translation).put("at", at)
+                    .put("variant", variant).put("recording", recording).put("offsetMs", offsetMs).put("lengthMs", lengthMs)
                     .put("seconds", seconds).put("asrMs", recognized - started)
                     .put("mtMs", done - recognized).put("loadMs", ModelCache.takeLoadMillis())
                 runOnUiThread { if (active === op) screen.send(op.id, "live", event.toString()) }
@@ -644,10 +754,12 @@ class MainActivity : Activity() {
                 Thread.currentThread().interrupt()
             } catch (e: Exception) {
                 val text = e.localizedMessage?.lineSequence()?.firstOrNull()?.take(200) ?: "Фрагмент не обработан."
-                runOnUiThread { if (active === op) screen.send(op.id, "live-error", text) }
+                val event = JSONObject().put("seq", seq).put("error", text).toString()
+                runOnUiThread { if (active === op) screen.send(op.id, "live-error", event) }
             } catch (e: OutOfMemoryError) {
                 ModelCache.clear()
-                runOnUiThread { if (active === op) screen.send(op.id, "live-error", "Недостаточно памяти для фрагмента.") }
+                val event = JSONObject().put("seq", seq).put("error", "Недостаточно памяти для фрагмента.").toString()
+                runOnUiThread { if (active === op) screen.send(op.id, "live-error", event) }
             } finally {
                 val left = pending.decrementAndGet()
                 runOnUiThread { if (active === op) screen.send(op.id, "live-queue", left.toString()) }
@@ -662,6 +774,80 @@ class MainActivity : Activity() {
     }
 
     private fun code(lang: String) = if (lang == "rus") "ru" else "sn"
+
+    // ---- Saved recordings ----
+
+    internal fun recordingsJson(): String {
+        val store = recordings
+        return JSONObject().put("items", store.list()).put("bytes", store.totalBytes()).toString()
+    }
+
+    internal fun playRecording(id: String, key: String, fromMs: Long, toMs: Long) {
+        val file = recordings.file(id)
+        if (file == null) {
+            screen.send(0, "playback", JSONObject().put("state", "stopped").put("id", id).put("key", key)
+                .put("error", "Запись удалена.").toString())
+            return
+        }
+        player.play(file, id, key, fromMs, toMs)
+    }
+
+    private fun recordingName(id: String, file: File) = "ShonaVoice-$id." + file.extension
+
+    /** Opens the Android share sheet with the audio file and, if given, the text of the talk. */
+    internal fun shareRecording(id: String, text: String) {
+        val file = recordings.file(id) ?: return
+        val uri = android.net.Uri.parse("content://$packageName.recordings/${file.name}")
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType(if (file.extension == "m4a") "audio/mp4" else "audio/wav")
+            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            .putExtra(android.content.Intent.EXTRA_SUBJECT, "Запись Shona Voice $id")
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (text.isNotBlank()) intent.putExtra(android.content.Intent.EXTRA_TEXT, text.take(100_000))
+        intent.clipData = android.content.ClipData.newRawUri("", uri)
+        try {
+            startActivity(android.content.Intent.createChooser(intent, "Отправить запись"))
+        } catch (e: Exception) {
+            screen.send(0, "recordings-message", "Нет приложения, чтобы отправить запись.")
+        }
+    }
+
+    /** Copies the audio (and the text of the talk, if given) to Downloads/ShonaVoice. Returns a message. */
+    internal fun downloadRecording(id: String, text: String): String {
+        val file = recordings.file(id) ?: return "Запись не найдена."
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            runOnUiThread { shareRecording(id, text) }
+            return "Выберите, куда сохранить запись."
+        }
+        return try {
+            val name = recordingName(id, file)
+            saveToDownloads(name, if (file.extension == "m4a") "audio/mp4" else "audio/wav") { out ->
+                file.inputStream().use { it.copyTo(out) }
+            }
+            if (text.isNotBlank()) {
+                saveToDownloads(name.substringBeforeLast('.') + ".txt", "text/plain") { it.write(text.toByteArray(Charsets.UTF_8)) }
+            }
+            "Сохранено в «Загрузки/ShonaVoice»: $name" + if (text.isNotBlank()) " и текст разговора." else "."
+        } catch (e: Exception) {
+            "Не удалось сохранить запись: " + (e.localizedMessage ?: "ошибка хранилища.")
+        }
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.Q)
+    private fun saveToDownloads(name: String, mime: String, write: (java.io.OutputStream) -> Unit) {
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/ShonaVoice")
+        }
+        val uri = checkNotNull(contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+        try {
+            checkNotNull(contentResolver.openOutputStream(uri)).use(write)
+        } catch (e: Exception) {
+            contentResolver.delete(uri, null, null)
+            throw e
+        }
+    }
 
     /** Saves the journal as a text file in Downloads/ShonaVoice. Returns a message for the user. */
     internal fun exportJournal(): String {

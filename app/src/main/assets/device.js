@@ -82,9 +82,14 @@ if (!Promise.prototype.finally) {
         this.onNotice('');
         const audioParts = [];
         const job = request(id => native.record(id, this.getLang()), (type, value) => {
-          if (type === 'recording') {
+          if (type === 'recording' && !value) {
             this.onAudio(null);
             if (this.phase !== 'finishing') this.setPhase('recording');
+          } else if (type === 'recording-saved') {
+            // The phrase was saved with the other recordings; the journal entry links to it.
+            window.dispatchEvent(new CustomEvent('nikita-voice-recording', {
+              detail: value
+            }));
           } else if (type === 'finishing') {
             this.setPhase('finishing');
             this.onNotice('Обработка записи…');
@@ -211,8 +216,11 @@ if (!Promise.prototype.finally) {
       };
     },
     journal: Object.freeze({
-      add(from, to, source, translation, mode, variant) {
-        if (variant && typeof native.journalAddVariant === 'function') native.journalAddVariant(from, to, source, translation, mode, variant);
+      add(from, to, source, translation, mode, variant, recording) {
+        if (recording && typeof native.journalAddEntry === 'function') native.journalAddEntry(JSON.stringify({
+          from, to, source, translation, mode, variant: variant || '', recording
+        }));
+        else if (variant && typeof native.journalAddVariant === 'function') native.journalAddVariant(from, to, source, translation, mode, variant);
         else if (typeof native.journalAdd === 'function') native.journalAdd(from, to, source, translation, mode);
       },
       read() {
@@ -230,6 +238,39 @@ if (!Promise.prototype.finally) {
         return typeof native.journalExport === 'function' ? native.journalExport() : 'Сохранение журнала недоступно.';
       }
     }),
+    // Saved voice recordings (talks and voice phrases).
+    recordings: Object.freeze({
+      available: typeof native.recordingsList === 'function',
+      list() {
+        if (typeof native.recordingsList !== 'function') return { items: [], bytes: 0 };
+        try {
+          return JSON.parse(native.recordingsList());
+        } catch (_unused) {
+          return { items: [], bytes: 0 };
+        }
+      },
+      play(id, key, fromMs, toMs) {
+        if (typeof native.recordingPlay === 'function') native.recordingPlay(id, key, fromMs || 0, toMs || 0);
+      },
+      stop() {
+        if (typeof native.recordingStop === 'function') native.recordingStop();
+      },
+      share(id, text) {
+        if (typeof native.recordingShare === 'function') native.recordingShare(id, text || '');
+      },
+      download(id, text) {
+        return typeof native.recordingDownload === 'function' ? native.recordingDownload(id, text || '') : 'Сохранение недоступно.';
+      },
+      remove(id) {
+        if (typeof native.recordingDelete === 'function') native.recordingDelete(id);
+      },
+      removeAll() {
+        if (typeof native.recordingDeleteAll === 'function') native.recordingDeleteAll();
+      }
+    }),
+    setLiveDrafts(enabled) {
+      if (typeof native.setLiveDrafts === 'function') native.setLiveDrafts(!!enabled);
+    },
     setFastTranslation(enabled) {
       if (typeof native.setFastTranslation === 'function') native.setFastTranslation(!!enabled);
       recentTranslations.clear();
@@ -241,6 +282,25 @@ if (!Promise.prototype.finally) {
             detail: JSON.parse(event.value)
           }));
         } catch (_unused) {}
+        return;
+      }
+      const global = {
+        playback: 'nikita-playback',
+        'recordings-changed': 'nikita-recordings',
+        'recordings-message': 'nikita-recordings-message'
+      }[event.type];
+      if (global && !event.id) {
+        let detail = event.value;
+        if (event.type === 'playback') {
+          try {
+            detail = JSON.parse(event.value);
+          } catch (_unused) {
+            return;
+          }
+        }
+        window.dispatchEvent(new CustomEvent(global, {
+          detail
+        }));
         return;
       }
       if (event.type === 'timing') {
