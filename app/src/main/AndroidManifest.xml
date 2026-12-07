@@ -15,5 +15,8 @@
         <!-- Shares a saved recording with the app the user picks; not exported, access only by a granted URI. -->
         <provider android:name="dev.nikita.voice.RecordingProvider" android:authorities="${applicationId}.recordings" android:exported="false" android:grantUriPermissions="true" />
         <activity android:name="dev.nikita.voice.MainActivity" android:exported="false" android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize" android:windowSoftInputMode="adjustResize" />
+        <!-- The AI editor runs on the GPU through OpenCL where the phone has it, otherwise on the CPU. -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false"/>
+        <uses-native-library android:name="libOpenCL.so" android:required="false"/>
     </application>
 </manifest>

@@ -87,6 +87,10 @@ internal class DeviceBridge(private val activity: MainActivity) {
         activity.runOnUiThread { activity.rehear(id, recording, fromMs.toLong(), toMs.toLong(), from, to) }
     /** The user kept another reading or translation of a recorded phrase. */
     @JavascriptInterface fun journalReplacePhrase(json: String) = runCatching { activity.journal.replacePhrase(JSONObject(json)) }.isSuccess
+    // The optional on-device AI editor (Gemma 4 E2B): improve a translation, pick the best variant, edit a whole talk.
+    @JavascriptInterface fun aiImprove(id: Int, json: String) = activity.runOnUiThread { activity.aiImprove(id, json) }
+    @JavascriptInterface fun aiPick(id: Int, json: String) = activity.runOnUiThread { activity.aiPick(id, json) }
+    @JavascriptInterface fun aiRecording(id: Int, recording: String) = activity.runOnUiThread { activity.aiRecording(id, recording) }
     /** Recognize a saved voice phrase again in the other language, after a wrong direction. */
     @JavascriptInterface fun retranscribe(id: Int, recording: String, lang: String) =
         activity.runOnUiThread { activity.retranscribe(id, recording, lang) }
@@ -156,6 +160,7 @@ class MainActivity : Activity() {
         val memory = getSystemService(ActivityManager::class.java)
         ModelCache.budgetBytes = ModelCache.budgetFor(ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }.totalMem)
         ModelCache.memoryLow = { ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }.lowMemory }
+        AiEditor.totalRam = ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }.totalMem
         screen = ConversationScreen(this, DeviceBridge(this))
         setContentView(screen)
         downloads?.listen(downloadListener)
@@ -204,7 +209,7 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             ModelCache.clear()
-            worker.execute { SherpaModels.clear() }
+            worker.execute { SherpaModels.clear(); AiEditor.release() }
         }
     }
 
@@ -260,6 +265,7 @@ class MainActivity : Activity() {
         if (op.capturing) recorder.cancel()
         op.live?.cancel()
         if (message != null) {
+            AiEditor.cancel()
             op.cancelled = true
             op.finishedRecording.cancel(false)
             op.future?.cancel(true)
@@ -426,6 +432,10 @@ class MainActivity : Activity() {
             "download-all" -> store.downloadAll()
             "download" -> store.download(packId)
             "cancel" -> store.cancel(packId)
+            "delete" -> {
+                // The AI editor's weights may be open; close them before the file goes.
+                if (packId == Variants.AI_EDITOR) worker.execute { AiEditor.release(); store.delete(packId) } else store.delete(packId)
+            }
         }
     }
 
@@ -1045,6 +1055,158 @@ class MainActivity : Activity() {
             true
         }
         return if (clipRate == 0) FloatArray(0) else Resampler.to16k(out, filled, clipRate)
+    }
+
+    // ---- The AI editor ----
+
+    private fun aiModel(): File = File(pack(Variants.AI_EDITOR), Variants.AI_EDITOR_FILE)
+
+    private fun strings(array: org.json.JSONArray?): List<String> =
+        if (array == null) emptyList() else (0 until array.length()).map { array.optString(it).trim() }.filter { it.isNotEmpty() }
+
+    private fun aiLabel(src: String) = Variants.AI_EDITOR_LABEL + " · " + if (src == "sna") "правка английского" else "через английский"
+
+    /**
+     * A better translation of one phrase: {from, to, text, alternatives?, context?, spoken?}. From Shona the editor
+     * reads NLLB's English readings of the text (and of other recognitions of the same speech) and writes the
+     * English the speaker most likely meant; from Russian it rewrites the text as clear English. NLLB translates
+     * that English. Steps are reported as "ai-step"; the result is {translation, english, variant}.
+     */
+    internal fun aiImprove(id: Int, json: String) {
+        val op = newOperation(id) ?: return
+        work(op, "ai") {
+            val request = JSONObject(json)
+            val src = language(request.getString("from"))
+            val dst = language(request.getString("to"))
+            val text = request.getString("text").trim()
+            require(text.isNotEmpty() && text.codePointCount(0, text.length) <= 2000) { "Введите от 1 до 2000 символов." }
+            val alternatives = strings(request.optJSONArray("alternatives")).filter { it != text }.take(3)
+            val context = strings(request.optJSONArray("context")).takeLast(4)
+            val spoken = request.optBoolean("spoken", false)
+            models()
+            val model = aiModel()
+            val translator = translator()
+            fun step(name: String) = runOnUiThread { if (active === op) screen.send(op.id, "ai-step", name) }
+            val prompt = if (src == "sna") {
+                step("english")
+                val readings = (translator.englishOptions(text, src) +
+                    alternatives.flatMap { translator.englishOptions(it, src).take(1) }).distinct().take(5)
+                AiEditor.fromShona(readings, context, spoken)
+            } else AiEditor.fromRussian(text, alternatives, context, spoken)
+            if (op.cancelled) throw InterruptedException()
+            step("thinking")
+            val english = AiEditor.clean(AiEditor.ask(model, File(cacheDir, "litertlm"), prompt))
+            AiEditor.releaseIfTight()
+            check(english.isNotBlank()) { "ИИ-помощник не предложил перевод." }
+            if (op.cancelled) throw InterruptedException()
+            step("translating")
+            val translation = translator.fromEnglish(english, dst).trim()
+            check(translation.isNotBlank()) { "Модель вернула пустой перевод." }
+            JSONObject().put("translation", translation).put("english", english).put("variant", aiLabel(src)).toString()
+        }
+    }
+
+    /**
+     * The most sensible of several variants: {from, to, candidates: [{source, translation}], context?}. Shona
+     * candidates are judged through their English back-translations. The result is {index, answer}.
+     */
+    internal fun aiPick(id: Int, json: String) {
+        val op = newOperation(id) ?: return
+        work(op, "ai") {
+            val request = JSONObject(json)
+            val src = language(request.getString("from"))
+            val dst = language(request.getString("to"))
+            val list = request.getJSONArray("candidates")
+            val candidates = (0 until minOf(list.length(), 8)).map {
+                val item = list.getJSONObject(it)
+                item.optString("source").trim() to item.optString("translation").trim()
+            }
+            require(candidates.size >= 2) { "Нужно хотя бы два варианта." }
+            val context = strings(request.optJSONArray("context")).takeLast(4)
+            models()
+            val model = aiModel()
+            fun step(name: String) = runOnUiThread { if (active === op) screen.send(op.id, "ai-step", name) }
+            val back = if (dst == "sna") {
+                step("english")
+                val translator = translator()
+                candidates.map { (_, translation) ->
+                    if (op.cancelled) throw InterruptedException()
+                    translator.englishOptions(translation, dst).firstOrNull().orEmpty()
+                }
+            } else null
+            step("thinking")
+            val answer = AiEditor.ask(model, File(cacheDir, "litertlm"), AiEditor.pick(candidates, back, context))
+            AiEditor.releaseIfTight()
+            val index = Regex("\\d+").find(answer)?.value?.toIntOrNull()?.minus(1)?.takeIf { it in candidates.indices }
+                ?: error("ИИ-помощник не смог выбрать вариант.")
+            JSONObject().put("index", index).put("answer", answer.take(200)).toString()
+        }
+    }
+
+    /**
+     * Every phrase of a saved talk edited by the AI editor, each with the phrases before it as context.
+     * The work runs in three passes, so NLLB and the editor swap places at most twice on phones with
+     * little RAM. Each new translation replaces the phrase's journal entry and is reported as "ai-phrase".
+     */
+    internal fun aiRecording(id: Int, recording: String) {
+        val op = newOperation(id) ?: return
+        player.stop()
+        work(op, "ai-recording") {
+            val all = journal.read(Int.MAX_VALUE)
+            val entries = (0 until all.length()).map { all.getJSONObject(it) }
+                .filter { it.optString("recording") == recording && it.optString("source").isNotBlank() }
+                .sortedWith(compareBy({ it.optLong("offsetMs", 0) }, { it.optLong("at") }))
+            check(entries.isNotEmpty()) { "У записи нет переведённых фраз." }
+            val src = language(entries.first().optString("from"))
+            val dst = language(entries.first().optString("to"))
+            models()
+            val model = aiModel()
+            val translator = translator()
+            fun progress(stage: String, done: Int) = runOnUiThread {
+                if (active === op) screen.send(op.id, "ai-progress",
+                    JSONObject().put("stage", stage).put("done", done).put("total", entries.size).toString())
+            }
+            // 1. NLLB's English readings of every Shona phrase.
+            val readings = if (src == "sna") entries.mapIndexed { i, e ->
+                if (op.cancelled) throw InterruptedException()
+                progress("english", i)
+                translator.englishOptions(e.optString("source"), src)
+            } else null
+            // 2. The editor, phrase by phrase; the English it already wrote is the context for the next phrase.
+            val english = mutableListOf<String>()
+            entries.forEachIndexed { i, e ->
+                if (op.cancelled) throw InterruptedException()
+                progress("thinking", i)
+                val context = if (src == "sna") english.takeLast(3)
+                    else entries.subList(maxOf(0, i - 3), i).map { it.optString("source") }
+                val prompt = if (readings != null) AiEditor.fromShona(readings[i], context, true)
+                    else AiEditor.fromRussian(e.optString("source"), emptyList(), context, true)
+                val answer = runCatching { AiEditor.clean(AiEditor.ask(model, File(cacheDir, "litertlm"), prompt)) }.getOrElse { error ->
+                    if (op.cancelled || error is InterruptedException) throw InterruptedException()
+                    throw error
+                }
+                english.add(answer.ifBlank { readings?.get(i)?.firstOrNull().orEmpty() })
+            }
+            AiEditor.releaseIfTight()
+            // 3. NLLB translates the edited English; each phrase is saved as soon as it is ready.
+            var changed = 0
+            entries.forEachIndexed { i, e ->
+                if (op.cancelled) throw InterruptedException()
+                progress("translating", i)
+                if (english[i].isBlank()) return@forEachIndexed
+                val translation = translator.fromEnglish(english[i], dst).trim()
+                if (translation.isEmpty()) return@forEachIndexed
+                val choice = JSONObject().put("from", e.optString("from")).put("to", e.optString("to")).put("recording", recording)
+                    .put("oldSource", e.optString("source")).put("source", e.optString("source"))
+                    .put("translation", translation).put("variant", aiLabel(src))
+                if (e.has("offsetMs")) choice.put("offsetMs", e.optLong("offsetMs"))
+                journal.replacePhrase(choice)
+                changed++
+                val event = JSONObject().put("offsetMs", e.optLong("offsetMs", -1)).put("translation", translation).put("english", english[i])
+                runOnUiThread { if (active === op) screen.send(op.id, "ai-phrase", event.toString()) }
+            }
+            JSONObject().put("phrases", changed).toString()
+        }
     }
 
     internal fun recordingsJson(): String {
