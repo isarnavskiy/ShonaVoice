@@ -57,5 +57,14 @@ object Resampler {
         }
     }
 
+    /**
+     * 16 kHz [audio] made [factor] times longer (slower and lower) or shorter (faster and higher).
+     * The recognizer hears a phrase it got wrong a little differently this way.
+     */
+    fun stretch(audio: FloatArray, factor: Double): FloatArray {
+        val pcm = ShortArray(audio.size) { (audio[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
+        return to16k(pcm, pcm.size, (TARGET_RATE / factor).roundToInt())
+    }
+
     private tailrec fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
 }

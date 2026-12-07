@@ -278,7 +278,12 @@ main { flex: 1; padding: 0 9px 87px; padding: 0 9px calc(87px + env(safe-area-in
 .rec-status { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0 0; padding: 8px 12px; border-radius: 12px; background: var(--tint); color: var(--text); font-size: .84rem; line-height: 1.4; }
 .rec-status .linkbtn { flex: none; }
 .rec-phrases { display: flex; flex-direction: column; }
-.rec-phrase { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 8px; text-align: left; padding: 10px 6px; margin: 0 -6px; border-radius: 12px; overflow-wrap: anywhere; }
+.rec-phrase { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; margin: 0 -6px; border-radius: 12px; }
+.rec-phrase-play { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 8px; text-align: left; padding: 10px 6px; border-radius: 12px; overflow-wrap: anywhere; }
+.rec-fix { color: var(--accent); margin-top: 2px; }
+.rec-fix .ico { width: 21px; height: 21px; }
+.rec-fix-hint { color: var(--muted); font-size: .82rem; line-height: 1.45; margin: 4px 0 2px; }
+.rec-fix-hint .ico { display: inline-block; width: 15px; height: 15px; vertical-align: -2px; color: var(--accent); }
 .rec-phrase + .rec-phrase { border-top: 1px solid var(--divider); border-radius: 0; }
 .rec-phrase .at { color: var(--accent); font-size: .78rem; font-weight: 650; font-variant-numeric: tabular-nums; padding-top: 3px; }
 .rec-phrase .dst { font-size: 1.05rem; line-height: 1.38; }
@@ -475,7 +480,21 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
 @media (prefers-reduced-motion: reduce) { .mic[data-phase="recording"], .live-toggle[aria-pressed="true"], .live-item .dst::after, .live-draft .speaking::after { animation: none; } }
 /* Route comparison and the downloaded models. */
 .variant-label { color: var(--subtle); font-size: .72rem; line-height: 1.35; padding: 0 7px 2px 0; }
-.compare-bar { display: flex; justify-content: center; margin-top: 8px; }
+.compare-bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+#fixDialog { padding-bottom: 14px; }
+.fix-current { border-radius: 14px; background: var(--tint); padding: 10px 12px; margin-bottom: 10px; }
+.fix-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: .78rem; font-weight: 600; }
+#fixDialog .fix-dst { color: var(--text); font-size: 1.04rem; line-height: 1.38; margin: 6px 0 2px; overflow-wrap: anywhere; }
+#fixDialog .fix-src { font-size: .84rem; margin: 0; overflow-wrap: anywhere; }
+#fixDialog .fix-hint { margin: 0 0 6px; }
+.fix-status { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 6px; color: var(--accent); font-size: .84rem; font-weight: 600; }
+.fix-status span { flex: 1; }
+.fix-list { display: flex; flex-direction: column; gap: 8px; }
+.variant-card .src { color: var(--muted); font-size: .84rem; line-height: 1.38; }
+.fix-more { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
+.fix-own { margin-top: 6px; border-top: 1px solid var(--divider); padding-top: 8px; }
+.fix-own summary { color: var(--accent); font-size: .86rem; font-weight: 620; cursor: pointer; min-height: 36px; display: flex; align-items: center; }
+.fix-own textarea { width: 100%; box-sizing: border-box; min-height: 74px; margin: 6px 0 8px; padding: 9px 11px; border-radius: 12px; border: 1px solid var(--divider); background: var(--surface); color: var(--text); font: inherit; font-size: .96rem; resize: vertical; }
 .compare-panel { margin-top: 10px; padding: 12px 15px; }
 .compare-panel .sec-head h2 { font-size: .95rem; }
 .compare-status { color: var(--muted); font-size: .8rem; line-height: 1.4; margin: 6px 0 0; }
@@ -559,7 +578,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
         </div>
       </section>
       <div class="lang-alert" id="langHint" role="alert" hidden><p></p><div class="lang-alert-tools"><button type="button" class="primary" id="langHintFix"></button><button type="button" class="linkbtn" id="langHintKeep">Оставить</button></div></div>
-      <div class="compare-bar" id="compareBar" hidden><button type="button" class="variants-btn" id="compare">Другие варианты перевода</button></div>
+      <div class="compare-bar" id="compareBar" hidden><button type="button" class="variants-btn" id="compare">Другие варианты перевода</button><button type="button" class="variants-btn" id="rehearVoice" hidden>Расслышать заново</button></div>
       <section id="comparePanel" class="compare-panel surface" aria-labelledby="compareTitle" hidden>
         <div class="sec-head"><h2 id="compareTitle">Варианты перевода</h2><button type="button" class="linkbtn" id="compareClose"><i data-i="x"></i>Скрыть</button></div>
         <p class="compare-status" id="compareStatus" role="status"></p>
@@ -654,6 +673,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
           <button type="button" role="tab" id="viewPhrases" aria-selected="true">Фразами</button>
           <button type="button" role="tab" id="viewText" aria-selected="false">Одним текстом</button>
         </div>
+        <p class="hint rec-fix-hint" id="recFixHint" hidden></p>
         <div class="rec-phrases" id="recPhrases"></div>
         <div class="rec-text" id="recText" hidden>
           <div class="rec-text-tools"><button type="button" class="play" id="recCopy"><i data-i="copy"></i><span>Копировать перевод</span></button><button type="button" class="play" id="recCopyAll"><i data-i="copy"></i><span>С оригиналом</span></button></div>
@@ -671,6 +691,26 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     <button type="button" data-view="journal"><i data-i="history"></i><span>Журнал</span></button>
   </nav>
 </div>
+<dialog id="fixDialog" aria-labelledby="fixTitle">
+  <div class="modalhead"><h2 id="fixTitle">Исправить фразу</h2><button type="button" class="icon" id="fixClose" aria-label="Закрыть"><i data-i="x"></i></button></div>
+  <div class="fix-current">
+    <div class="fix-meta"><span id="fixMeta"></span><span id="fixPlay"></span></div>
+    <p class="fix-dst" id="fixDst"></p>
+    <p class="fix-src" id="fixSrc"></p>
+  </div>
+  <p class="hint fix-hint">Приложение слушает фразу ещё раз, в том числе чуть медленнее и быстрее, и переводит каждую новую расшифровку. Нажмите на подходящий вариант, чтобы оставить его.</p>
+  <div class="fix-status" role="status"><span id="fixStatus"></span><button type="button" class="linkbtn" id="fixStop" hidden>Остановить</button></div>
+  <div class="fix-list" id="fixList"></div>
+  <div class="fix-more">
+    <button type="button" class="linkbtn" id="fixAgain"><i data-i="history"></i>Расслышать заново</button>
+    <button type="button" class="linkbtn" id="fixTranslations"><i data-i="swap"></i>Другие переводы этого текста</button>
+  </div>
+  <details class="fix-own" id="fixOwn">
+    <summary>Написать, что сказано, самому</summary>
+    <textarea id="fixText" rows="3" aria-label="Что сказано во фразе"></textarea>
+    <button type="button" class="primary" id="fixTranslate">Перевести</button>
+  </details>
+</dialog>
 <dialog id="dialog" aria-labelledby="modalTitle">
   <div class="modalhead"><h2 id="modalTitle"></h2><button type="button" class="icon" id="close" aria-label="Закрыть"><i data-i="x"></i></button></div>
   <section id="settingsPane" hidden>
@@ -992,6 +1032,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     sound: '<path d="m4 9 4 0 5-4v14l-5-4H4zM16 8a6 6 0 0 1 0 8m2.5-10.5a9 9 0 0 1 0 13"/>',
     settings: '<path d="M3 7h6m5 0h7M3 17h11m5 0h2"/><circle cx="11.5" cy="7" r="2.5"/><circle cx="16.5" cy="17" r="2.5"/>',
     x: '<path d="m6 6 12 12M6 18 18 6"/>',
+    fix: '<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-4-4L4 16z"/><path d="m14 6 4 4"/>',
     search: '<circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/>',
     moon: '<path d="M20.8 14.1A9 9 0 0 1 9.9 3.2 9 9 0 1 0 20.8 14.1Z"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>',
@@ -1163,6 +1204,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     for (const id of ['srcLang', 'dstLang', 'swap', 'modePhrase', 'modeTalk']) $(id).disabled = voiceBusy;
     $('copy').disabled = $('save').disabled = $('listen').disabled = !result || voiceBusy || pending;
     $('compare').disabled = !compareJob && (!val.trim() || !result || voiceBusy || pending);
+    $('rehearVoice').hidden = !(device && device.rehearPhrase && voiceRecording && voiceDraft && result) || voiceBusy || pending;
     $('clear').disabled = !val || voiceBusy;
     const count = units(val).length;
     $('counter').textContent = count + ' / ' + MAX_INPUT;
@@ -2010,11 +2052,14 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     // Phrases
     const list = $('recPhrases');
     list.replaceChildren();
-    for (const e of entries) {
+    const fixable = canFixPhrases();
+    entries.forEach((e, index) => {
+      const row = document.createElement('div');
+      row.className = 'rec-phrase';
+      row.dataset.at = String(typeof e.offsetMs === 'number' ? e.offsetMs : 0);
       const item = document.createElement('button');
       item.type = 'button';
-      item.className = 'rec-phrase';
-      item.dataset.at = String(typeof e.offsetMs === 'number' ? e.offsetMs : 0);
+      item.className = 'rec-phrase-play';
       const at = document.createElement('span'),
         body = document.createElement('span'),
         tdst = document.createElement('span'),
@@ -2036,8 +2081,20 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
         followPhrase = true;
         recordingsApi.play(openRecording, 'all:' + openRecording, e.offsetMs || 0, 0);
       };
-      list.append(item);
-    }
+      row.append(item);
+      // A misheard phrase is fixed on its own: hear it again, pick a reading or write it yourself.
+      if (fixable) {
+        const fix = document.createElement('button');
+        fix.type = 'button';
+        fix.className = 'icon rec-fix';
+        fix.innerHTML = icon('fix');
+        fix.title = 'Исправить фразу';
+        fix.setAttribute('aria-label', 'Исправить фразу ' + minutes(e.offsetMs || 0) + ': расслышать заново и выбрать вариант');
+        fix.onclick = () => openPhraseFix(recordingPhraseFix(openRecording, e, entries[index + 1], src, dst));
+        row.append(fix);
+      }
+      list.append(row);
+    });
     // Whole text, in paragraphs at long pauses or every few sentences; a paragraph plays from its start.
     const paragraphs = [];
     let prevEnd = -1;
@@ -2066,6 +2123,8 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     $('viewPhrases').setAttribute('aria-selected', String(recordingTextView === 'phrases'));
     $('viewText').setAttribute('aria-selected', String(recordingTextView === 'text'));
     $('recPhrases').hidden = !has || recordingTextView !== 'phrases';
+    $('recFixHint').hidden = $('recPhrases').hidden || !fixable;
+    $('recFixHint').innerHTML = 'Фраза переведена неточно? Нажмите ' + icon('fix') + ' рядом с ней: приложение расслышит её заново и предложит варианты.';
     $('recText').hidden = !has || recordingTextView !== 'text';
     $('recEmpty').hidden = has || !!(retranslating && retranslating.recording === openRecording);
     $('recEmpty').firstChild.textContent = 'У этой записи пока нет перевода.';
@@ -2221,6 +2280,10 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
   // Android Back closes a menu, then an open recording, then the settings dialog.
   window.nikitaBack = () => {
     if (closeMenu()) return true;
+    if ($('fixDialog').open) {
+      $('fixDialog').close();
+      return true;
+    }
     if ($('dialog').open) {
       $('dialog').close();
       return true;
@@ -3222,6 +3285,253 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     }
   };
   $('compareClose').onclick = closeVariants;
+  // ---- Fixing one recorded phrase: hear it again, keep another reading or translation, or write it yourself ----
+  let fixCtx = null;
+  let fixJob = null;
+  let fixCount = 0;
+  const fixKey = text => (text || '').toLowerCase().replace(/[\s.,!?…:;"'«»()„“”\-–—]+/g, ' ').trim();
+  function canFixPhrases() {
+    return !!(device && device.rehearPhrase && recordingsApi);
+  }
+  // Where a phrase is in its recording. Live phrases are stored with shortened pauses, so the end
+  // reaches a little further, but never into the next phrase.
+  function phraseWindow(e, next, r) {
+    if (typeof e.offsetMs !== 'number') return [0, 0];
+    const length = e.lengthMs || 4000;
+    let end = e.offsetMs + Math.round(length * 1.5) + 800;
+    if (next && typeof next.offsetMs === 'number' && next.offsetMs > e.offsetMs) end = Math.min(end, next.offsetMs + 150);
+    end = Math.max(end, e.offsetMs + length);
+    if (r && r.ms) end = Math.min(end, r.ms);
+    return [Math.max(0, e.offsetMs - 250), end];
+  }
+  function recordingPhraseFix(recording, e, next, src, dst) {
+    const [fromMs, toMs] = phraseWindow(e, next, recordingIndex.get(recording));
+    return {
+      recording,
+      fromMs,
+      toMs,
+      src: e.from || src,
+      dst: e.to || dst,
+      source: e.source,
+      translation: e.translation,
+      title: (typeof e.offsetMs === 'number' ? minutes(e.offsetMs) + ' · ' : '') + direction2(e.from || src, e.to || dst),
+      keep(item, variant) {
+        const choice = { from: this.src, to: this.dst, recording, oldSource: this.source, source: item.source, translation: item.translation, variant };
+        if (typeof e.offsetMs === 'number') choice.offsetMs = e.offsetMs;
+        device.replacePhrase(choice);
+        if (openRecording === recording) renderRecordingView();
+      }
+    };
+  }
+  function voicePhraseFix() {
+    const recording = voiceRecording,
+      src = from,
+      dst = dest();
+    return {
+      recording,
+      fromMs: 0,
+      toMs: 0,
+      src,
+      dst,
+      source: $('input').value.trim(),
+      translation: result,
+      title: 'Голосовая фраза · ' + direction2(src, dst),
+      keep(item, variant) {
+        device.replacePhrase({ from: src, to: dst, recording, oldSource: this.source, source: item.source, translation: item.translation, variant });
+        if (voiceRecording !== recording || from !== src) return;
+        if (!$('comparePanel').hidden) closeVariants();
+        $('input').value = item.source;
+        setResult(item.translation);
+        showVariant(variant);
+        controls();
+      }
+    };
+  }
+  function renderFixCurrent() {
+    const ctx = fixCtx;
+    if (!ctx) return;
+    $('fixDst').textContent = ctx.translation;
+    $('fixDst').lang = ctx.dst;
+    $('fixSrc').textContent = ctx.source;
+    $('fixSrc').lang = ctx.src;
+  }
+  function markFix() {
+    const ctx = fixCtx;
+    $('fixList').querySelectorAll('.variant-card').forEach(card => {
+      const on = !!ctx && fixKey(card.dataset.source) === fixKey(ctx.source) && card.dataset.translation.trim() === (ctx.translation || '').trim();
+      card.dataset.chosen = String(on);
+      card.setAttribute('aria-pressed', String(on));
+    });
+  }
+  function fixCard(item, number) {
+    const ctx = fixCtx;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'variant-card';
+    card.dataset.source = item.source;
+    card.dataset.translation = item.translation;
+    const badge = document.createElement('span'),
+      body = document.createElement('span'),
+      text = document.createElement('span'),
+      heard = document.createElement('span'),
+      note = document.createElement('small'),
+      say = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = String(number);
+    text.className = 'text';
+    text.lang = ctx.dst;
+    text.textContent = item.translation;
+    heard.className = 'src';
+    heard.lang = ctx.src;
+    heard.textContent = item.source;
+    note.className = 'tech-info';
+    note.textContent = item.label || '';
+    body.className = 'body';
+    body.append(text, heard, note);
+    say.className = 'say';
+    say.setAttribute('role', 'button');
+    say.setAttribute('aria-label', 'Озвучить вариант ' + number);
+    say.innerHTML = icon('sound');
+    const dst = ctx.dst;
+    say.onclick = async event => {
+      event.stopPropagation();
+      speechStop();
+      try {
+        await device.speak(item.translation, dst, dst === 'sn' ? $('shonaVoice').value : currentRuVoice());
+      } catch (e) {
+        if (e.name !== 'AbortError') $('fixStatus').textContent = e.message;
+      }
+    };
+    card.append(badge, body, say);
+    card.onclick = () => keepFix(item, number);
+    return card;
+  }
+  // Adds a variant unless the same reading with the same translation is already listed; returns its card.
+  function addFix(item) {
+    const same = [...$('fixList').children].find(card => fixKey(card.dataset.source) === fixKey(item.source) && fixKey(card.dataset.translation) === fixKey(item.translation));
+    if (same) return same;
+    const card = fixCard(item, ++fixCount);
+    $('fixList').append(card);
+    markFix();
+    return card;
+  }
+  function keepFix(item, number) {
+    const ctx = fixCtx;
+    if (!ctx) return;
+    speechStop();
+    const variant = (item.variant || (variantInfo && variantInfo.translator) || 'NLLB 1.3B') + ' · выбран вручную';
+    ctx.keep(item, variant);
+    ctx.source = item.source;
+    ctx.translation = item.translation;
+    renderFixCurrent();
+    markFix();
+    $('fixStatus').textContent = 'Оставлен вариант ' + number + (hintsOn() ? '. Он сохранён в журнале вместо прежнего.' : '.');
+  }
+  function fixBusy(busy) {
+    $('fixStop').hidden = !busy;
+    for (const id of ['fixAgain', 'fixTranslations', 'fixTranslate']) $(id).disabled = busy;
+  }
+  async function runFix(kind) {
+    const ctx = fixCtx;
+    if (!ctx || fixJob) return;
+    const ctrl = new AbortController();
+    fixJob = ctrl;
+    fixBusy(true);
+    const before = fixCount;
+    const found = () => fixCount - before;
+    const status = $('fixStatus');
+    try {
+      if (kind === 'hear') {
+        status.textContent = 'Слушаю фразу заново… Первый вариант появится через несколько секунд.';
+        const done = device.rehearPhrase(ctx.recording, ctx.fromMs, ctx.toMs, ctx.src, ctx.dst, item => {
+          if (fixCtx !== ctx) return;
+          addFix(item);
+          status.textContent = 'Вариантов: ' + fixCount + '. Слушаю ещё…';
+        }, ctrl.signal);
+        if (!done) throw new Error('Эта версия приложения не умеет расслышать фразу заново.');
+        await done;
+        status.textContent = fixCount > 1 ? 'Вариантов: ' + fixCount + '. Нажмите на подходящий, чтобы оставить его.' : 'Других расшифровок не нашлось. Попробуйте другие переводы или напишите фразу сами.';
+      } else if (kind === 'translations') {
+        const source = ctx.source;
+        status.textContent = 'Ищу другие переводы этого текста…';
+        const translator = variantInfo && variantInfo.translator || 'NLLB 1.3B';
+        const done = device.translationVariants(source, ctx.src, ctx.dst, item => {
+          if (fixCtx !== ctx) return;
+          const label = item.route + (item.note ? ' · ' + item.note : '');
+          addFix({ source, translation: item.text, label, variant: translator + ' · ' + label });
+          status.textContent = 'Вариантов: ' + fixCount + '. Ищу ещё…';
+        }, ctrl.signal);
+        if (!done) throw new Error('Эта версия приложения не умеет искать варианты.');
+        await done;
+        status.textContent = found() ? 'Новых переводов: ' + found() + '. Нажмите на подходящий, чтобы оставить его.' : 'Других переводов модель не нашла.';
+      } else {
+        const source = $('fixText').value.trim();
+        if (!source) {
+          status.textContent = 'Напишите, что сказано во фразе.';
+          return;
+        }
+        status.textContent = 'Перевожу ваш текст…';
+        const translation = (await device.translate(source, ctx.src, ctx.dst, ctrl.signal) || '').trim();
+        if (!translation) throw new Error('Модель вернула пустой перевод.');
+        const variant = (device.lastVariant ? device.lastVariant() : '') || (variantInfo && variantInfo.translator) || 'NLLB 1.3B';
+        const card = addFix({ source, translation, label: 'свой текст', variant: variant + ' · свой текст' });
+        card.scrollIntoView({ block: 'nearest' });
+        status.textContent = 'Готово. Нажмите на вариант с вашим текстом, чтобы оставить его.';
+      }
+    } catch (e) {
+      if (fixCtx === ctx) status.textContent = e.name === 'AbortError' ? 'Остановлено.' + (fixCount ? ' Вариантов: ' + fixCount + '.' : '') : e.message;
+    } finally {
+      if (fixJob === ctrl) {
+        fixJob = null;
+        fixBusy(false);
+      }
+    }
+  }
+  function openPhraseFix(ctx) {
+    if (!canFixPhrases() || !ctx.recording) return;
+    if (liveJob || phase !== 'idle' || retranslating || pending) {
+      const text = 'Сначала дождитесь окончания записи или перевода.';
+      if (openRecording) showRecStatus(text, false);else message(text);
+      return;
+    }
+    closeMenu();
+    speechStop();
+    fixCtx = ctx;
+    fixCount = 0;
+    $('fixList').replaceChildren();
+    $('fixMeta').textContent = ctx.title;
+    const end = ctx.toMs > ctx.fromMs ? ctx.toMs : 0;
+    $('fixPlay').replaceChildren(playButton(ctx.recording, 'fix:' + ctx.recording + ':' + ctx.fromMs, ctx.fromMs, end, 'Прослушать'));
+    $('fixText').value = ctx.source;
+    $('fixOwn').open = false;
+    $('fixStatus').textContent = '';
+    renderFixCurrent();
+    if (!$('fixDialog').open) $('fixDialog').showModal();
+    runFix('hear');
+  }
+  function stopFix() {
+    if (fixJob) fixJob.abort();
+  }
+  $('fixStop').onclick = stopFix;
+  $('fixAgain').onclick = () => {
+    $('fixList').replaceChildren();
+    fixCount = 0;
+    runFix('hear');
+  };
+  $('fixTranslations').onclick = () => runFix('translations');
+  $('fixTranslate').onclick = () => runFix('own');
+  $('fixClose').onclick = () => $('fixDialog').close();
+  $('fixDialog').addEventListener('close', () => {
+    stopFix();
+    fixCtx = null;
+  });
+  $('fixDialog').onclick = e => {
+    if (e.target === $('fixDialog')) {
+      const r = $('fixDialog').getBoundingClientRect();
+      if (e.clientX < r.left || e.clientY < r.top || e.clientX > r.right || e.clientY > r.bottom) $('fixDialog').close();
+    }
+  };
+  $('rehearVoice').onclick = () => openPhraseFix(voicePhraseFix());
   $('recorded').onplay = () => speechStop();
   window.addEventListener('pagehide', () => {
     invalidate();

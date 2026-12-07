@@ -218,19 +218,29 @@ internal class Recordings(private val folder: File) {
          * Reads a saved recording (WAV or AAC .m4a) as mono PCM16 in blocks, calling [block] with the
          * samples, their count and the sample rate. [block] returns false to stop early.
          */
-        fun decode(file: File, block: (ShortArray, Int, Int) -> Boolean) {
+        fun decode(file: File, block: (ShortArray, Int, Int) -> Boolean) =
+            decodeFrom(file, 0) { samples, count, rate, _ -> block(samples, count, rate) }
+
+        /**
+         * Like [decode], starting at about [fromMs] instead of reading everything before it. [block] also
+         * gets the time of its first sample in microseconds.
+         */
+        fun decodeFrom(file: File, fromMs: Long, block: (ShortArray, Int, Int, Long) -> Boolean) {
             if (file.extension == "wav") {
                 RandomAccessFile(file, "r").use { input ->
                     val header = ByteArray(44)
                     input.readFully(header)
                     val rate = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt(24)
+                    var sample = (fromMs.coerceAtLeast(0) * rate / 1000).coerceAtMost((input.length() - 44) / 2)
+                    input.seek(44 + sample * 2)
                     val bytes = ByteArray(64 * 1024)
                     val samples = ShortArray(bytes.size / 2)
                     while (true) {
                         val n = input.read(bytes) and 1.inv()
                         if (n <= 0) break
                         ByteBuffer.wrap(bytes, 0, n).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples, 0, n / 2)
-                        if (!block(samples, n / 2, rate)) break
+                        if (!block(samples, n / 2, rate, sample * 1_000_000 / rate)) break
+                        sample += n / 2
                     }
                 }
                 return
@@ -243,6 +253,8 @@ internal class Recordings(private val folder: File) {
                     extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
                 }
                 extractor.selectTrack(track)
+                // Every AAC frame is a sync frame, so this lands within a few milliseconds of [fromMs].
+                if (fromMs > 0) extractor.seekTo(fromMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 val format = extractor.getTrackFormat(track)
                 var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                 var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -285,7 +297,7 @@ internal class Recordings(private val folder: File) {
                             mono[i] = (sum / channels).toShort()
                         }
                         decoder.releaseOutputBuffer(out, false)
-                        if (frames > 0 && !block(mono, frames, rate)) break
+                        if (frames > 0 && !block(mono, frames, rate, info.presentationTimeUs)) break
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
                     }
                 }

@@ -46,7 +46,11 @@ internal object CtcDecoder {
         }
     }
 
-    fun decode(scores: FloatBuffer, frames: Int, meta: JSONObject, language: String, weight: Double): String {
+    fun decode(scores: FloatBuffer, frames: Int, meta: JSONObject, language: String, weight: Double): String =
+        decodeAll(scores, frames, meta, language, weight).firstOrNull().orEmpty()
+
+    /** Every reading still in the search at the end, most likely first. */
+    fun decodeAll(scores: FloatBuffer, frames: Int, meta: JSONObject, language: String, weight: Double): List<String> {
         val vocab = meta.getJSONArray("tokens")
         val delimiter = meta.getString("delimiter")
         val symbols = Array(vocab.length()) { vocab.getString(it).let { s -> if (s == delimiter) " " else s } }
@@ -87,7 +91,7 @@ internal object CtcDecoder {
             }
             beams = next.entries.sortedByDescending { it.value.total() }.take(8).associate { it.key to it.value }
         }
-        return beams.keys.first().trim()
+        return beams.keys.map { it.trim().replace(Regex(" +"), " ") }.distinct()
     }
 
     private const val RUSSIAN = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя-'’"
