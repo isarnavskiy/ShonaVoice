@@ -51,6 +51,31 @@ internal class RecordingPlayer(private val report: (JSONObject) -> Unit) {
         }
     }
 
+    /** Pauses, keeping the position; [resume] or [seek] continues. */
+    fun pause() {
+        val p = player ?: return
+        handler.removeCallbacks(tick)
+        runCatching { if (p.isPlaying) p.pause() }
+        send("paused", runCatching { p.currentPosition.toLong() }.getOrDefault(0L), runCatching { p.duration.toLong() }.getOrDefault(0L))
+    }
+
+    fun resume() {
+        val p = player ?: return
+        runCatching { p.start() }
+        handler.removeCallbacks(tick)
+        handler.post(tick)
+    }
+
+    /** Moves to [ms] in the loaded recording; it plays on unless it was paused. */
+    fun seek(ms: Long) {
+        val p = player ?: return
+        endMs = Long.MAX_VALUE
+        runCatching { p.seekTo(ms.coerceAtLeast(0), MediaPlayer.SEEK_CLOSEST) }
+        if (!p.isPlaying) send("paused", ms, runCatching { p.duration.toLong() }.getOrDefault(0L))
+    }
+
+    fun loaded(id: String) = player != null && this.id == id
+
     fun stop(error: String = "") {
         handler.removeCallbacks(tick)
         val p = player ?: return
