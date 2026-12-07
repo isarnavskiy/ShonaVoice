@@ -226,9 +226,19 @@ main { flex: 1; padding: 0 9px 87px; padding: 0 9px calc(87px + env(safe-area-in
 .tabs button[aria-selected="true"], .segmented button[aria-selected="true"] { background: var(--tint); color: var(--text); box-shadow: inset 0 0 0 1px var(--divider); }
 #recordingsCount { color: var(--subtle); font-weight: 500; margin-left: 5px; font-variant-numeric: tabular-nums; }
 /* Recording list: one row per recording, the row opens it, the round button plays it in place. */
-.rec-list { display: flex; flex-direction: column; }
-.rec-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 10px; border-top: 1px solid var(--divider); padding: 8px 0; }
-.journal-day + .rec-row { border-top: 0; }
+.rec-list { display: flex; flex-direction: column; gap: 8px; }
+.rec-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px; border-radius: 16px; background: var(--result); border: 1px solid var(--divider); }
+.rec-row[data-kind="voice"] .rec-play { background: transparent; box-shadow: inset 0 0 0 1.5px var(--divider); }
+.rec-list .journal-day, .journal-list .journal-day { margin: 14px 2px 0; }
+.rec-list .journal-day:first-child, .journal-list .journal-day:first-child { margin-top: 6px; }
+.journal-list { display: flex; flex-direction: column; gap: 8px; }
+.journal-card { border-radius: 16px; background: var(--result); border: 1px solid var(--divider); padding: 2px 12px; }
+.journal-card .journal-item:first-child, .journal-card .card-head + .journal-item { border-top: 0; }
+.journal-card .card-head { display: grid; grid-template-columns: minmax(0, 1fr) 20px; align-items: center; column-gap: 8px; width: 100%; text-align: left; padding: 10px 0 8px; border-bottom: 1px solid var(--divider); }
+.journal-card .card-head strong { font-size: .92rem; font-weight: 650; grid-column: 1; }
+.journal-card .card-head small { color: var(--subtle); font-size: .76rem; grid-column: 1; font-variant-numeric: tabular-nums; }
+.journal-card .card-head .ico { grid-column: 2; grid-row: 1 / span 2; width: 18px; height: 18px; color: var(--accent); }
+.journal-card .journal-item time { color: var(--accent); font-weight: 600; }
 .rec-row .rec-play { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--tint); color: var(--accent); }
 .rec-row .rec-play .ico { width: 17px; height: 17px; }
 .rec-row .rec-play[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
@@ -237,7 +247,7 @@ main { flex: 1; padding: 0 9px 87px; padding: 0 9px calc(87px + env(safe-area-in
 .rec-open strong { font-size: .93rem; font-weight: 640; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rec-open .dur { color: var(--subtle); font-size: .78rem; font-variant-numeric: tabular-nums; }
 .rec-open small { color: var(--subtle); font-size: .76rem; }
-.rec-open .snippet { color: var(--muted); font-size: .84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-open .snippet { color: var(--muted); font-size: .84rem; line-height: 1.35; margin-top: 2px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .rec-open .progress-dot { color: var(--accent); }
 /* One recording: the player stays pinned while the text scrolls. */
 .rec-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: -4px -6px 0 -4px; }
@@ -289,12 +299,19 @@ main { flex: 1; padding: 0 9px 87px; padding: 0 9px calc(87px + env(safe-area-in
 .lang-alert-tools { display: flex; align-items: center; gap: 14px; }
 .lang-alert-tools .linkbtn { flex: none; min-height: 40px; }
 .lang-alert .primary { min-height: 40px; font-size: .84rem; padding: 0 14px; }
-.live-row { display: flex; gap: 8px; align-items: stretch; }
-.live-row .live-toggle { flex: 1; min-width: 0; }
-.live-swap { flex: none; width: 54px; height: 54px; border-radius: 27px; border: 1px solid var(--divider); color: var(--accent); }
-.live-text { display: flex; flex-direction: column; align-items: center; line-height: 1.25; min-width: 0; text-align: center; }
-.live-bar .live-text small { color: inherit; font-size: .78rem; font-weight: 560; opacity: .92; text-align: center; }
-#translator.live-active .live-swap { display: none; }
+/* One choice of what to record: a phrase (text editor with its mic) or a whole conversation. */
+.mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 0 0 10px; border-radius: 16px; background: var(--surface); border: 1px solid var(--divider); }
+.mode-switch button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; border-radius: 12px; color: var(--muted); font-size: .92rem; font-weight: 620; }
+.mode-switch button .ico { width: 19px; height: 19px; }
+.mode-switch button[aria-selected="true"] { background: var(--tint); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.mode-switch button:disabled { opacity: .55; }
+#translator.mode-talk .editarea, #translator.mode-talk .result-area, #translator.mode-talk #compareBar,
+#translator.mode-talk #compareBar + .compare-panel, #translator.mode-talk #timing, #translator.mode-talk #voiceReview,
+#translator.mode-talk #langHint, #translator.mode-talk #comparePanel { display: none !important; }
+#translator:not(.mode-talk) #liveBar, #translator:not(.mode-talk) #livePanel { display: none !important; }
+#translator.mode-talk .languagebar { border-bottom: 0; }
+#translator.mode-talk .live-toggle:not([aria-pressed="true"]) { background: var(--accent); color: var(--accent-text); border-color: var(--accent); min-height: 60px; border-radius: 30px; }
+#translator.live-active .mode-switch { display: none; }
 .jump {
   position: fixed; z-index: 4; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom));
   min-height: 40px; padding: 0 16px; border-radius: 20px; background: var(--accent); color: var(--accent-text);
@@ -469,6 +486,10 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   </header>
   <main>
     <div id="translator">
+      <div class="mode-switch" role="tablist" aria-label="Что переводить" id="modeSwitch">
+        <button type="button" role="tab" id="modePhrase" aria-selected="true"><i data-i="mic"></i>Фраза</button>
+        <button type="button" role="tab" id="modeTalk" aria-selected="false"><i data-i="live"></i>Разговор</button>
+      </div>
       <section class="desk surface" aria-label="Перевод текста">
         <div class="languagebar" role="group" aria-label="Направление перевода">
           <label><span class="sr">Исходный язык</span><select id="srcLang"><option value="ru">Русский</option><option value="sn">Шона</option></select></label>
@@ -509,11 +530,8 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
         <div id="compareList"></div>
       </section>
       <div class="live-bar" id="liveBar">
-        <div class="live-row">
-          <button type="button" class="live-toggle" id="live" aria-pressed="false"><i data-i="live"></i><span class="live-text"><span id="liveLabel">Начать перевод разговора</span><small id="liveDir"></small></span></button>
-          <button type="button" class="icon live-swap" id="liveSwap" aria-label="Поменять языки местами" title="Поменять языки местами"><i data-i="swap"></i></button>
-        </div>
-        <small id="liveHint">Микрофон остаётся включённым, каждая фраза переводится на паузе. Разговор и его запись сохраняются в журнале.</small>
+        <button type="button" class="live-toggle" id="live" aria-pressed="false"><i data-i="live"></i><span id="liveLabel">Начать перевод разговора</span></button>
+        <small id="liveHint">Микрофон остаётся включённым, пока вы не нажмёте «Стоп». Каждая фраза переводится на паузе, разговор и его запись сохраняются в журнале.</small>
         <div class="live-head" id="liveHead" hidden>
           <div class="live-stages">
             <span class="stage" id="stageHear">Запись</span>
@@ -948,6 +966,8 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   let voiceDraft = false;
   // Id of the saved recording of the current voice phrase, linked from its journal entry.
   let voiceRecording = '';
+  // What to record: a phrase (editor and its mic) or a conversation (continuous translation). Remembered.
+  let recordMode = 'phrase';
   function loadPreference(id, fallback) {
     try {
       var _JSON$parse;
@@ -956,6 +976,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       return fallback;
     }
   }
+  recordMode = loadPreference('recordMode', 'phrase') === 'talk' ? 'talk' : 'phrase';
   for (const id of ['autoSpeak', 'reviewText', 'fastTranslation', 'showTimings', 'liveDrafts']) {
     $(id).checked = loadPreference(id, id === 'autoSpeak' || id === 'liveDrafts');
     $(id).onchange = () => store(id, $(id).checked);
@@ -1064,7 +1085,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     $('input').readOnly = voiceBusy;
     $('mic').disabled = phase === 'finishing' || pending || !!liveJob;
     $('live').disabled = !liveJob && (phase !== 'idle' || pending);
-    for (const id of ['srcLang', 'dstLang', 'swap', 'liveSwap']) $(id).disabled = voiceBusy;
+    for (const id of ['srcLang', 'dstLang', 'swap', 'modePhrase', 'modeTalk']) $(id).disabled = voiceBusy;
     $('copy').disabled = $('save').disabled = $('listen').disabled = !result || voiceBusy || pending;
     $('compare').disabled = !compareJob && (!val.trim() || voiceBusy || pending);
     $('clear').disabled = !val || voiceBusy;
@@ -1512,7 +1533,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   let journalBlocks = [];
   let journalShown = 0;
   let journalObserver = null;
-  function journalEntryNode(e) {
+  function journalEntryNode(e, inGroup) {
     const d = new Date(e.at);
     const item = document.createElement('div');
     item.className = 'journal-item';
@@ -1521,7 +1542,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       src = document.createElement('div'),
       dst = document.createElement('div');
     head.className = 'head';
-    time.textContent = hm(d) + ' · ' + direction2(e.from, e.to) + ' · ' + (modeNames[e.mode] || e.mode) + ($('showTimings').checked && typeof e.variant === 'string' && e.variant ? ' · ' + e.variant : '');
+    time.textContent = (inGroup ? typeof e.offsetMs === 'number' ? minutes(e.offsetMs) : hm(d) : hm(d) + ' · ' + direction2(e.from, e.to) + ' · ' + (modeNames[e.mode] || e.mode)) + ($('showTimings').checked && typeof e.variant === 'string' && e.variant ? ' · ' + e.variant : '');
     head.append(time);
     if (recordingsApi && e.recording && recordingIndex.has(e.recording)) {
       const start = typeof e.offsetMs === 'number' ? e.offsetMs : 0;
@@ -1540,9 +1561,33 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     item.append(head, dst, src);
     return item;
   }
+  function journalGroupNode(group) {
+    const card = document.createElement('section');
+    card.className = 'journal-card';
+    const phrases = group.slice().sort((a, b) => (a.offsetMs || 0) - (b.offsetMs || 0) || a.at - b.at);
+    const r = recordingIndex.get(group[0].recording);
+    const first = phrases[0];
+    const head = document.createElement(r ? 'button' : 'div'),
+      title = document.createElement('strong'),
+      info = document.createElement('small');
+    head.className = 'card-head';
+    title.textContent = (r ? recordingKind(r) : first.mode === 'live' ? 'Разговор' : 'Голосовая фраза') + ' ' + hm(new Date(r ? r.at : first.at));
+    info.textContent = direction2(first.from, first.to) + ' · ' + phrasesLabel(group.length) + (r ? ' · ' + minutes(r.ms || 0) : ' · запись удалена');
+    head.append(title, info);
+    if (r) {
+      head.type = 'button';
+      head.insertAdjacentHTML('beforeend', icon('east'));
+      head.setAttribute('aria-label', title.textContent + ', ' + info.textContent + '. Открыть запись');
+      head.onclick = () => openRecordingView(r.id);
+    }
+    card.append(head);
+    for (const e of phrases) card.append(journalEntryNode(e, true));
+    return card;
+  }
   function recordingRow(r, entries) {
     const row = document.createElement('div');
     row.className = 'rec-row';
+    row.dataset.kind = r.mode === 'live' ? 'live' : 'voice';
     const d = new Date(r.at);
     const label = recordingKind(r) + ' ' + hm(d);
     const play = playButton(r.id, 'all:' + r.id, 0, 0, label, true);
@@ -1582,8 +1627,16 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
         list.append(h);
         continue;
       }
-      list.append(journalEntryNode(block.entry));
-      added++;
+      if (block.group) {
+        list.append(journalGroupNode(block.group));
+        added += block.group.length;
+      } else {
+        const card = document.createElement('div');
+        card.className = 'journal-card';
+        card.append(journalEntryNode(block.entry, false));
+        list.append(card);
+        added++;
+      }
     }
     $('journalMore').textContent = journalShown < journalBlocks.length ? 'Загружаю ещё…' : '';
   }
@@ -1645,7 +1698,11 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
           day = label;
           journalBlocks.push({ day: label });
         }
-        journalBlocks.push({ entry: e });
+        // Phrases of one recording stay together in one card, in the order they were said.
+        const last = journalBlocks[journalBlocks.length - 1];
+        if (e.recording && last && last.group && last.group[0].recording === e.recording) last.group.push(e);
+        else if (e.recording) journalBlocks.push({ group: [e] });
+        else journalBlocks.push({ entry: e });
       }
       journalShown = 0;
       $('journalList').replaceChildren();
@@ -2040,7 +2097,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   let unseen = 0;
   function renderJump() {
     const jump = $('jump');
-    if (!$('translator').hidden && !$('livePanel').hidden) {
+    if (!$('translator').hidden && recordMode === 'talk' && !$('livePanel').hidden) {
       if (pageEnd()) unseen = 0;
       // Only inside the talk: above it the button would cover the translator.
       jump.hidden = pageEnd() || !$('liveFeed').childElementCount || $('livePanel').getBoundingClientRect().top > window.innerHeight * 0.6;
@@ -2169,10 +2226,25 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   function renderLiveDirection() {
     const src = liveJob && live.from ? live.from : from,
       dst = liveJob && live.to ? live.to : dest();
-    $('liveDir').textContent = (src === 'sn' ? 'Речь на шона' : 'Речь по-русски') + ' → ' + (dst === 'ru' ? 'русский' : 'шона');
-    $('live').setAttribute('aria-label', $('liveLabel').textContent + '. ' + $('liveDir').textContent);
+    $('live').setAttribute('aria-label', $('liveLabel').textContent + '. ' + direction2(src, dst));
   }
-  $('liveSwap').onclick = () => setDirection(dest());
+  function renderMode() {
+    $('translator').classList.toggle('mode-talk', recordMode === 'talk');
+    $('modePhrase').setAttribute('aria-selected', String(recordMode === 'phrase'));
+    $('modeTalk').setAttribute('aria-selected', String(recordMode === 'talk'));
+    renderJump();
+  }
+  function setMode(next) {
+    if (next === recordMode || liveJob || phase !== 'idle') return;
+    voice.cancel();
+    speechStop();
+    message();
+    recordMode = next;
+    store('recordMode', next);
+    renderMode();
+  }
+  $('modePhrase').onclick = () => setMode('phrase');
+  $('modeTalk').onclick = () => setMode('talk');
   // Whisper tiny checks the first phrases; two that sound like the other language bring a one-tap switch.
   function showLiveLang(heard) {
     $('liveLang').firstChild.textContent = 'Похоже, говорят ' + inLang[heard] + ', а выбрано «' + direction2(live.from, live.to) + '». Перевод будет неправильным.';
@@ -2203,7 +2275,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       return;
     }
     if (!device || typeof device.live !== 'function') {
-      message('Непрерывный перевод работает в приложении на Android.');
+      message('Перевод разговора работает в приложении на Android.');
       return;
     }
     if (!cap.asr) {
@@ -3009,6 +3081,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   $('micLabel').setAttribute('aria-live', 'polite');
   $('mic').setAttribute('aria-describedby', 'micHint');
   direction();
+  renderMode();
   setResult();
   renderRecording('idle');
   refreshMode();
