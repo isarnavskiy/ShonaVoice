@@ -313,7 +313,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   .linkbtn:enabled:hover, .phrase-list button:hover { color: var(--link-hover); }
 }
 @media (prefers-reduced-motion: reduce) { .mic[data-phase="recording"], .live-toggle[aria-pressed="true"] { animation: none; } }
-/* Comparing models, routes and voices (test build). */
+/* Route comparison and the downloaded models. */
 .variant-label { color: var(--subtle); font-size: .72rem; line-height: 1.35; padding: 0 7px 2px 0; }
 .compare-bar { display: flex; justify-content: center; margin-top: 8px; }
 .compare-panel { margin-top: 10px; padding: 12px 15px; }
@@ -450,7 +450,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       <h3 id="voiceSettings">Микрофон и озвучивание</h3>
       <p id="recInfo"></p>
       <div class="voice-choice" id="shonaVoiceChoice" hidden>
-        <label for="shonaVoice">Модель озвучивания на шона</label>
+        <label for="shonaVoice" id="shonaVoiceLabel">Голос шона</label>
         <select id="shonaVoice"></select>
         <p class="voice-sample-text">Пример звучания · <span id="shonaSample" lang="sn">Mhoro! Makadii?</span></p>
         <button type="button" class="linkbtn" id="previewShona">Прослушать пример</button>
@@ -462,23 +462,21 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       <label class="checkline"><span><strong>Читать перевод вслух после записи</strong><small>Для введённого текста есть кнопка озвучивания.</small></span><input type="checkbox" id="autoSpeak" checked></label>
     </section>
     <section class="settings-group" id="variantSettings" aria-labelledby="variantTitle" hidden>
-      <h3 id="variantTitle">Сравнение вариантов</h3>
-      <p>Выбор действует на обычный, голосовой и непрерывный перевод. Под каждым переводом видно, какой вариант его сделал, а кнопка «Сравнить варианты перевода» показывает все варианты сразу.</p>
+      <h3 id="variantTitle">Модели и маршрут перевода</h3>
+      <p>Перевод: NLLB 1.3B. Распознавание русской речи: GigaAM. Русский голос: Piper. Голос шона: EveryVoice. Под каждым переводом видно, каким путём он сделан, а кнопка «Сравнить варианты перевода» показывает перевод напрямую и через английский.</p>
       <div class="voice-choice"><label for="routeSnRu">Шона → русский</label><select id="routeSnRu"><option value="pivot">Через английский</option><option value="direct">Напрямую</option></select></div>
       <div class="voice-choice"><label for="routeRuSn">Русский → шона</label><select id="routeRuSn"><option value="direct">Напрямую</option><option value="pivot">Через английский</option></select></div>
-      <div class="voice-choice"><label for="translatorChoice">Модель перевода</label><select id="translatorChoice"></select></div>
-      <div class="voice-choice"><label for="ruAsrChoice">Распознавание русской речи</label><select id="ruAsrChoice"></select></div>
-      <div class="voice-choice"><label for="ruVoiceChoice">Русский голос</label><select id="ruVoiceChoice"></select>
+      <div class="voice-choice"><label for="ruVoiceChoice">Русский голос Piper</label><select id="ruVoiceChoice"></select>
         <p class="voice-sample-text">Пример звучания · <span id="ruSample" lang="ru">Здравствуйте! Как вас зовут? Встреча будет в пятницу в три часа дня.</span></p>
         <button type="button" class="linkbtn" id="previewRu">Прослушать пример</button>
         <p id="ruPreviewNotice" role="status" hidden></p>
       </div>
-      <h4 class="subhead">Модели для скачивания</h4>
+      <h4 class="subhead">Скачанные модели</h4>
       <p id="downloadsInfo"></p>
       <div id="packList"></div>
-      <button type="button" class="linkbtn" id="refreshPacks">Обновить список моделей</button>
+      <button type="button" class="linkbtn" id="downloadAll" hidden>Скачать модели</button>
     </section>
-    <details class="models-credit"><summary>О приложении и моделях</summary><p>За перевод отвечает NLLB-200, за распознавание речи и один из вариантов озвучивания — модели MMS. Meta AI распространяет эти модели по лицензии CC BY-NC 4.0. Дополнительный голос шона EveryVoice OpenBible от multilingual-tts распространяется по лицензии CC BY-SA 4.0.</p><p>В приложении используются ONNX Runtime и SentencePiece. Сведения об исходных моделях, авторах и изменениях включены в APK.</p></details>
+    <details class="models-credit"><summary>О приложении и моделях</summary><p>За перевод отвечает NLLB-200 1.3B, за распознавание речи шона — MMS. Meta AI распространяет эти модели по лицензии CC BY-NC 4.0. Русскую речь распознаёт GigaAM v3 от Сбера (лицензия MIT), русским голосом говорит Piper, голос шона EveryVoice OpenBible от multilingual-tts распространяется по лицензии CC BY-SA 4.0.</p><p>В приложении используются ONNX Runtime, sherpa-onnx и SentencePiece. Сведения об исходных моделях, авторах и изменениях включены в APK.</p></details>
     <button type="button" id="feedback" class="linkbtn feedback"><i data-i="comment"></i>Обратная связь<i data-i="east"></i></button>
   </section>
   <section id="feedbackPane" hidden>
@@ -1606,7 +1604,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       $('noteStatus').textContent = 'Заметки хранятся на этом телефоне. Их можно скопировать и отправить в чат.';
     } else {
       refreshMode();
-      refreshVariants(true);
+      refreshVariants();
     }
     if (!$('dialog').open) $('dialog').showModal();
     if (feedback) $('part').focus();else if (showModelStatus) $('modelStatus').focus();
@@ -1669,7 +1667,10 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
         select.appendChild(new Option(entry.name, entry.id));
       }
     }
-    $('shonaVoiceChoice').hidden = select.options.length < 2;
+    // EveryVoice is the only Shona voice: show its sample without a one-item list.
+    $('shonaVoiceChoice').hidden = select.options.length < 1;
+    select.hidden = select.options.length < 2;
+    $('shonaVoiceLabel').textContent = select.options.length === 1 ? 'Голос шона: ' + select.options[0].text : 'Голос шона';
     if (select.options.length) {
       const choices = Array.from(select.options, option => option.value);
       const previous = loadPreference('shonaVoice', '');
@@ -1706,10 +1707,11 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   };
   function renderModelStatus() {
     renderShonaVoices();
-    const ready = cap.translation === true;
+    const missing = Array.isArray(cap.missing) ? cap.missing : [];
+    const ready = cap.translation === true && !missing.length;
     $('modelStatus').dataset.ready = String(ready);
-    $('modelTitle').textContent = ready ? 'Можно переводить' : 'Перевод ещё не настроен';
-    $('modelInfo').textContent = ready ? 'Можно переводить с русского на шона и обратно. Текст и записи обрабатываются на телефоне.' : device ? 'Не удалось прочитать встроенные модели. Закройте приложение и откройте снова, чтобы проверить файлы.' : 'Модели не подключены. Чтобы переводить текст, запустите Start.cmd из комплекта для Windows или откройте Shona Voice на Android с установленными моделями.';
+    $('modelTitle').textContent = ready ? 'Можно переводить' : cap.translation === true ? 'Модели ещё не скачаны' : 'Перевод ещё не настроен';
+    $('modelInfo').textContent = ready ? 'Можно переводить с русского на шона и обратно. Текст и записи обрабатываются на телефоне.' : cap.translation === true ? 'Не хватает: ' + missing.join(', ') + '. Ход загрузки и кнопка «Скачать модели» — ниже, в разделе «Модели и маршрут перевода». Скачивание нужно один раз.' : device ? 'Не удалось прочитать встроенные модели. Закройте приложение и откройте снова, чтобы проверить файлы.' : 'Модели не подключены. Чтобы переводить текст, запустите Start.cmd из комплекта для Windows или откройте Shona Voice на Android с установленными моделями.';
     $('recInfo').textContent = cap.asr ? 'Записывайте до ' + VoiceInput.maxRecordingSeconds + ' секунд на русском или шона. Распознавание речи и озвучивание работают без интернета.' : 'Запись можно прослушать. Чтобы приложение превращало речь в текст, подключите модели.';
   }
   let statusRequest = 0;
@@ -1733,31 +1735,24 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     });
   }
 
-  // ---- Comparing models, routes and voices (test build) ----
+  // ---- Route, Russian voice and the downloaded models ----
   const variantDefaults = {
     routeSnRu: 'pivot',
     routeRuSn: 'direct',
-    translator: 'nllb-600m',
-    ruAsr: 'mms',
-    ruVoice: 'mms'
+    ruVoice: 'piper-ru-irina'
   };
   let variantInfo = null;
-  // Values actually in effect: a choice whose pack is not downloaded falls back to the built-in model.
+  // Values in effect: a voice that is not downloaded yet falls back to one that is.
   let effectiveVariants = Object.assign({}, variantDefaults);
-  const variantSelects = {
-    translator: ['translatorChoice', 'translators'],
-    ruAsr: ['ruAsrChoice', 'ruAsr'],
-    ruVoice: ['ruVoiceChoice', 'ruVoices']
-  };
   function currentRuVoice() {
-    return variantInfo ? effectiveVariants.ruVoice : '';
+    return effectiveVariants.ruVoice;
   }
   function applyVariants() {
     if (device && device.setVariants && variantInfo) device.setVariants(effectiveVariants);
   }
   const megabytes = bytes => bytes >= 1024 * 1024 * 1024 ? (bytes / 1024 / 1024 / 1024).toFixed(2).replace('.', ',') + ' ГБ' : Math.max(1, Math.round(bytes / 1024 / 1024)) + ' МБ';
   function renderVariants(info) {
-    variantInfo = info && Array.isArray(info.translators) ? info : null;
+    variantInfo = info && Array.isArray(info.ruVoices) ? info : null;
     $('variantSettings').hidden = !variantInfo;
     $('compareBar').hidden = !variantInfo;
     if (!variantInfo) return;
@@ -1765,112 +1760,75 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       $(id).value = loadPreference(id, variantDefaults[id]);
       effectiveVariants[id] = $(id).value;
     }
-    for (const [pref, [selectId, listName]] of Object.entries(variantSelects)) {
-      const select = $(selectId);
-      const wanted = loadPreference(pref, variantDefaults[pref]);
-      select.replaceChildren();
-      for (const option of variantInfo[listName] || []) {
-        const item = new Option(option.name + (option.ready ? '' : ' · не скачана'), option.id);
-        item.disabled = !option.ready;
-        select.append(item);
-      }
-      const ready = Array.from(select.options).filter(o => !o.disabled).map(o => o.value);
-      select.value = ready.includes(wanted) ? wanted : ready[0] || variantDefaults[pref];
-      effectiveVariants[pref] = select.value;
+    const select = $('ruVoiceChoice');
+    const fallback = variantInfo.defaultRuVoice || variantDefaults.ruVoice;
+    const wanted = loadPreference('ruVoice', fallback);
+    select.replaceChildren();
+    for (const option of variantInfo.ruVoices) {
+      const item = new Option(option.name + (option.ready ? '' : ' · не скачан'), option.id);
+      item.disabled = !option.ready;
+      select.append(item);
     }
+    const ready = Array.from(select.options).filter(o => !o.disabled).map(o => o.value);
+    select.value = ready.includes(wanted) ? wanted : ready.includes(fallback) ? fallback : ready[0] || fallback;
+    effectiveVariants.ruVoice = select.value || fallback;
     applyVariants();
-    renderPacks(variantInfo.downloads || {}, !!variantInfo.downloadsAllowed);
+    renderPacks(variantInfo.downloads || {});
   }
-  function packRow(pack, store) {
+  function packRow(pack) {
     const box = document.createElement('div');
     box.className = 'pack';
     const head = document.createElement('div'),
       title = document.createElement('strong'),
       size = document.createElement('small'),
-      note = document.createElement('p'),
-      tools = document.createElement('div');
+      status = document.createElement('p');
     head.className = 'pack-head';
-    tools.className = 'row-tools';
     title.textContent = pack.title;
     size.textContent = megabytes(pack.bytes);
-    note.textContent = pack.note + (pack.license ? ' Лицензия: ' + pack.license + '.' : '');
     head.append(title, size);
-    box.append(head, note);
-    const button = (label, action) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'linkbtn';
-      b.textContent = label;
-      b.onclick = action;
-      tools.append(b);
-      return b;
-    };
+    box.append(head);
     if (pack.downloading) {
       const bar = document.createElement('progress');
       bar.max = Math.max(1, pack.bytes);
       bar.value = Math.min(pack.received || 0, pack.bytes);
-      const status = document.createElement('p');
-      status.textContent = 'Скачивается: ' + Math.floor(100 * (pack.received || 0) / Math.max(1, pack.bytes)) + ' % из ' + megabytes(pack.bytes);
-      box.append(bar, status);
-      button('Остановить', () => device.downloadAction('cancel', pack.id));
+      status.textContent = 'Скачивается: ' + Math.floor(100 * (pack.received || 0) / Math.max(1, pack.bytes)) + ' %';
+      box.append(bar);
     } else if (pack.ready) {
-      const status = document.createElement('p');
       status.textContent = 'Скачана, работает без интернета.';
-      box.append(status);
-      const remove = button('Удалить с телефона', () => {
-        if (remove.dataset.confirm !== '1') {
-          remove.dataset.confirm = '1';
-          remove.textContent = 'Нажмите ещё раз, чтобы удалить';
-          return;
-        }
-        device.downloadAction('delete', pack.id);
-      });
     } else {
-      if (pack.error) {
-        const error = document.createElement('p');
-        error.className = 'pack-error';
-        error.textContent = pack.error;
-        box.append(error);
-      }
-      button((pack.error ? 'Повторить' : 'Скачать') + ' · ' + megabytes(pack.bytes), () => device.downloadAction('download', pack.id)).disabled = !store;
+      status.textContent = pack.error || 'Ещё не скачана.';
+      if (pack.error) status.className = 'pack-error';
     }
-    box.append(tools);
+    box.append(status);
     return box;
   }
-  function renderPacks(downloads, store) {
+  function renderPacks(downloads) {
     const list = $('packList');
     list.replaceChildren();
     const packs = Array.isArray(downloads.packs) ? downloads.packs : [];
-    for (const pack of packs) list.append(packRow(pack, store));
-    let info = store ? 'Модели скачиваются один раз и потом работают без интернета. Свободно на телефоне: ' + megabytes(downloads.freeBytes || 0) + '.' : 'Скачивание моделей доступно только в тестовой сборке.';
-    if (downloads.refreshing) info = 'Загружаю список моделей…';
-    else if (downloads.error) info = downloads.error;
-    else if (store && !packs.length) info = 'Список моделей ещё не загружен. Нажмите «Обновить список моделей».';
-    $('downloadsInfo').textContent = info;
-    $('refreshPacks').hidden = !store;
-    $('refreshPacks').disabled = !!downloads.refreshing;
+    for (const pack of packs) list.append(packRow(pack));
+    const missing = packs.filter(pack => !pack.ready);
+    const left = Math.max(0, (downloads.total || 0) - (downloads.done || 0));
+    $('downloadsInfo').textContent = !missing.length ? 'Все модели на телефоне. Интернет больше не нужен.' :
+      downloads.busy ? 'Скачиваю модели: осталось ' + megabytes(left) + '. Можно пользоваться приложением, перевод заработает после загрузки.' :
+      'Не хватает ' + megabytes(left) + '. Свободно на телефоне: ' + megabytes(downloads.freeBytes || 0) + '.';
+    $('downloadAll').hidden = !missing.length || !!downloads.busy;
+    $('downloadAll').textContent = (packs.some(pack => pack.error) ? 'Повторить скачивание' : 'Скачать модели') + ' · ' + megabytes(left);
   }
-  let catalogRequested = false;
-  function refreshVariants(fromSettings) {
+  function refreshVariants() {
     if (!device || !device.variants) return;
-    const info = device.variants();
-    renderVariants(info);
-    if (fromSettings && info && info.downloadsAllowed && !catalogRequested) {
-      // Fetch the latest list once per launch when the settings are opened.
-      catalogRequested = true;
-      device.downloadAction('refresh');
-    }
+    renderVariants(device.variants());
   }
   window.addEventListener('nikita-variants', ({
     detail
-  }) => renderVariants(detail));
-  for (const id of ['routeSnRu', 'routeRuSn', 'translatorChoice', 'ruAsrChoice', 'ruVoiceChoice']) {
+  }) => {
+    renderVariants(detail);
+    const packs = detail && detail.downloads && Array.isArray(detail.downloads.packs) ? detail.downloads.packs : [];
+    if (packs.length && packs.every(pack => pack.ready) && Array.isArray(cap.missing) && cap.missing.length) refreshMode();
+  });
+  for (const id of ['routeSnRu', 'routeRuSn', 'ruVoiceChoice']) {
     $(id).onchange = () => {
-      const pref = {
-        translatorChoice: 'translator',
-        ruAsrChoice: 'ruAsr',
-        ruVoiceChoice: 'ruVoice'
-      }[id] || id;
+      const pref = id === 'ruVoiceChoice' ? 'ruVoice' : id;
       store(pref, $(id).value);
       effectiveVariants[pref] = $(id).value;
       if (id === 'ruVoiceChoice') speechStop();
@@ -1878,7 +1836,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       prepareModels();
     };
   }
-  $('refreshPacks').onclick = () => device.downloadAction('refresh');
+  $('downloadAll').onclick = () => device.downloadAction('download-all');
   $('previewRu').onclick = async () => {
     const button = $('previewRu');
     const wasPlaying = button.dataset.active === '1';
@@ -1902,7 +1860,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   function variantRow(item, src, dst, sourceText) {
     const row = document.createElement('div');
     row.className = 'variant-row' + (item.error ? ' error' : '');
-    row.dataset.current = String(item.modelId === effectiveVariants.translator && (item.viaEnglish ? 'pivot' : 'direct') === effectiveVariants[src === 'sn' ? 'routeSnRu' : 'routeRuSn']);
+    row.dataset.current = String((item.viaEnglish ? 'pivot' : 'direct') === effectiveVariants[src === 'sn' ? 'routeSnRu' : 'routeRuSn']);
     const head = document.createElement('div'),
       name = document.createElement('strong'),
       route = document.createElement('span'),
@@ -1937,9 +1895,8 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       pick.textContent = 'Сделать основным';
       pick.onclick = () => {
         const routeKey = src === 'sn' ? 'routeSnRu' : 'routeRuSn';
-        store('translator', item.modelId);
         store(routeKey, item.viaEnglish ? 'pivot' : 'direct');
-        refreshVariants(false);
+        refreshVariants();
         prepareModels();
         $('compareList').querySelectorAll('.variant-row').forEach(r => {
           r.dataset.current = String(r === row);
@@ -1970,7 +1927,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     compareJob = ctrl;
     $('compare').textContent = 'Остановить сравнение';
     controls();
-    $('compareStatus').textContent = 'Перевожу всеми вариантами по очереди…';
+    $('compareStatus').textContent = 'Перевожу напрямую и через английский…';
     const src = from,
       dst = dest();
     try {

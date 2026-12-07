@@ -9,7 +9,7 @@ The app applies the recipe on the phone (BeamDecoder.kt): it copies byte ranges 
 decoder.onnx and inserts the small changed parts, so no new weights are downloaded.
 
     pip install onnx==1.23.2
-    python tools/fast_decoder.py model-assets/embedded_models/nllb app/src/main/resources/decoder-beam.json
+    python tools/fast_decoder.py model-assets/embedded_models/nllb tools/variants/decoder-beam-600m.json
 """
 import base64
 import hashlib

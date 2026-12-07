@@ -15,11 +15,11 @@ import java.util.concurrent.Future
 import java.util.zip.ZipInputStream
 
 /**
- * Optional models for comparing variants in the test build. The catalog and every file come
- * from the "test-models" pre-release; each file is checked against its SHA-256 before use.
- * Only builds with the INTERNET permission (the test build) can download.
+ * Models too large for the APK: NLLB-200 1.3B, GigaAM and the Piper voices. The list with every
+ * file's address, size and SHA-256 ships inside the app (assets/standard-models.json), so the app
+ * downloads exactly the files it was built and checked with. Bootstrap downloads them on first launch.
  */
-internal class ModelDownloads(private val root: File, private val onChange: () -> Unit) {
+internal class ModelDownloads(private val root: File, catalog: String) {
     data class Entry(val path: String, val url: String, val bytes: Long, val sha256: String, val unzip: String?)
     data class Pack(val id: String, val kind: String, val title: String, val note: String, val license: String,
                     val files: List<Entry>) {
@@ -30,15 +30,18 @@ internal class ModelDownloads(private val root: File, private val onChange: () -
     private val jobs = ConcurrentHashMap<String, Future<*>>()
     private val received = ConcurrentHashMap<String, Long>()
     private val errors = ConcurrentHashMap<String, String>()
-    @Volatile private var packs: List<Pack> = emptyList()
-    @Volatile private var catalogError = ""
-    @Volatile private var refreshing = false
+    private val packs: List<Pack>
     @Volatile private var lastNotice = 0L
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
     init {
         root.mkdirs()
-        packs = runCatching { parse(File(root, CATALOG).readText()) }.getOrDefault(emptyList())
+        packs = parse(catalog)
     }
+
+    fun listen(listener: () -> Unit) { listeners.add(listener) }
+    fun unlisten(listener: () -> Unit) { listeners.remove(listener) }
+    private fun onChange() = listeners.forEach { runCatching { it() } }
 
     fun directory(id: String) = File(root, id)
     fun file(path: String) = File(root, path)
@@ -72,32 +75,33 @@ internal class ModelDownloads(private val root: File, private val onChange: () -
                 .put("downloading", running).put("received", received[pack.id] ?: 0L)
                 .put("error", errors[pack.id] ?: ""))
         }
-        return JSONObject().put("packs", list).put("refreshing", refreshing).put("error", catalogError)
-            .put("freeBytes", root.usableSpace)
+        val (done, total) = progress()
+        return JSONObject().put("packs", list).put("done", done).put("total", total)
+            .put("busy", busy()).put("error", error()).put("freeBytes", root.usableSpace)
     }
 
-    /** Fetch the latest catalog. Already downloaded files stay valid while their hashes match. */
-    fun refresh() {
-        if (refreshing) return
-        refreshing = true
-        catalogError = ""
-        onChange()
-        executor.execute {
-            try {
-                val text = fetchText(CATALOG_URL)
-                val parsed = parse(text)
-                File(root, "$CATALOG.part").writeText(text)
-                check(File(root, "$CATALOG.part").renameTo(File(root, CATALOG)))
-                packs = parsed
-            } catch (e: Exception) {
-                Log.w("ShonaVoice", "Catalog refresh failed", e)
-                catalogError = if (packs.isEmpty()) "Не удалось получить список моделей. Проверьте интернет и повторите."
-                else "Список моделей не обновлён: нет связи. Показан сохранённый."
-            } finally {
-                refreshing = false
-                onChange()
-            }
-        }
+    /** Packs not yet downloaded and verified. */
+    fun missing(): List<Pack> = packs.filterNot(::isReady)
+
+    fun busy(): Boolean = jobs.values.any { !it.isDone }
+
+    /** The first error of the last run, or "" while downloads succeed. */
+    fun error(): String = packs.firstNotNullOfOrNull { errors[it.id] } ?: ""
+
+    /** Bytes on disk and in total for the whole standard set; a shared file counts once. */
+    fun progress(): Pair<Long, Long> {
+        val files = packs.flatMap { it.files }.distinctBy { it.path }
+        val total = files.sumOf { it.bytes }
+        val done = files.filter(::present).sumOf { it.bytes } +
+            packs.filter { jobs[it.id]?.isDone == false }.sumOf { pack ->
+                (received[pack.id] ?: 0L) - pack.files.filter(::present).sumOf { it.bytes }
+            }.coerceAtLeast(0L)
+        return minOf(done, total) to total
+    }
+
+    /** Queue every missing pack; the single worker downloads them one after another. */
+    fun downloadAll() {
+        for (pack in missing()) download(pack.id)
     }
 
     fun download(id: String) {
@@ -203,8 +207,7 @@ internal class ModelDownloads(private val root: File, private val onChange: () -
     }
 
     private fun transfer(url: String, part: File, offset: Long, progress: (Long) -> Unit): Long {
-        val connection = open(url)
-        if (offset > 0) connection.setRequestProperty("Range", "bytes=$offset-")
+        val connection = open(url, offset)
         try {
             val code = connection.responseCode
             val resume = code == HttpURLConnection.HTTP_PARTIAL && offset > 0
@@ -231,43 +234,28 @@ internal class ModelDownloads(private val root: File, private val onChange: () -
         }
     }
 
-    private fun open(url: String): HttpURLConnection {
+    /**
+     * GitHub answers a release download with a redirect to a signed file-storage address. The
+     * signature covers the request method, so every hop is a GET (a HEAD-signed address answers
+     * a GET with 401). Returns the connection of the final hop with its response pending.
+     */
+    private fun open(url: String, offset: Long = 0): HttpURLConnection {
         var current = URL(url)
-        // GitHub answers release downloads with a redirect to its file storage.
         repeat(6) {
             val connection = current.openConnection() as HttpURLConnection
-            connection.requestMethod = "HEAD"
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 20_000
             connection.readTimeout = 30_000
-            connection.setRequestProperty("User-Agent", "ShonaVoice-Test")
+            connection.setRequestProperty("User-Agent", "ShonaVoice")
+            if (offset > 0) connection.setRequestProperty("Range", "bytes=$offset-")
             val code = connection.responseCode
-            if (code in 300..399) {
-                val next = connection.getHeaderField("Location") ?: error("Перенаправление без адреса.")
-                connection.disconnect()
-                current = URL(current, next)
-                require(current.protocol == "https") { "Небезопасный адрес загрузки." }
-            } else {
-                connection.disconnect()
-                return current.openConnection().let { it as HttpURLConnection }.apply {
-                    instanceFollowRedirects = false
-                    connectTimeout = 20_000
-                    readTimeout = 30_000
-                    setRequestProperty("User-Agent", "ShonaVoice-Test")
-                }
-            }
+            if (code !in 300..399) return connection
+            val next = connection.getHeaderField("Location") ?: error("Перенаправление без адреса.")
+            connection.disconnect()
+            current = URL(current, next)
+            require(current.protocol == "https") { "Небезопасный адрес загрузки." }
         }
         error("Слишком много перенаправлений.")
-    }
-
-    private fun fetchText(url: String): String {
-        val connection = open(url)
-        try {
-            check(connection.responseCode == HttpURLConnection.HTTP_OK) { "Сервер ответил кодом ${connection.responseCode}." }
-            return connection.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            connection.disconnect()
-        }
     }
 
     private fun unzip(zip: File, folder: File) {
@@ -324,8 +312,20 @@ internal class ModelDownloads(private val root: File, private val onChange: () -
     }
 
     companion object {
-        const val CATALOG_URL = "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/catalog.json"
-        private const val CATALOG = "catalog.json"
+        @Volatile private var instance: ModelDownloads? = null
+
+        /** One store per process, so downloads started on the first-launch screen continue in the app. */
+        @JvmStatic
+        fun get(context: android.content.Context): ModelDownloads? {
+            instance?.let { return it }
+            synchronized(this) {
+                instance?.let { return it }
+                val dir = context.getExternalFilesDir(null) ?: return null
+                val catalog = context.assets.open("standard-models.json").bufferedReader().use { it.readText() }
+                return ModelDownloads(File(dir, "extra"), catalog).also { instance = it }
+            }
+        }
+
         private const val COMPLETE = ".complete"
         private const val MB = 1024L * 1024L
     }

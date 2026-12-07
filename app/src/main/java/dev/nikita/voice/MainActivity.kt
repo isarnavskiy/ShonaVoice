@@ -55,7 +55,7 @@ internal class DeviceBridge(private val activity: MainActivity) {
     @JavascriptInterface fun setFastTranslation(enabled: Boolean) { MainActivity.fastTranslation = enabled }
     @JavascriptInterface fun prepare(from: String, to: String, voiceId: String) =
         activity.runOnUiThread { activity.prepare(from, to, voiceId) }
-    // Comparing models and routes (test build).
+    // Route and voice choices, model downloads and comparing the two routes.
     @JavascriptInterface fun setVariants(json: String) = runCatching { Variants.update(JSONObject(json)) }.isSuccess
     @JavascriptInterface fun variants(): String = activity.variantsJson()
     @JavascriptInterface fun downloadAction(action: String, packId: String) =
@@ -95,19 +95,11 @@ class MainActivity : Activity() {
     private var permissionOp: Operation? = null
     private var nextPreparation: Triple<String, String, String>? = null
     internal val journal by lazy { TranslationJournal(File(filesDir, "journal.jsonl")) }
-    /** Optional models for comparison; only the test build may download them (it has the INTERNET permission). */
-    private val downloads: ModelDownloads? by lazy {
-        if (checkSelfPermission(Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED) null
-        else getExternalFilesDir(null)?.let { dir ->
-            ModelDownloads(File(dir, "extra")) {
-                runOnUiThread { if (!isDestroyed) screen.send(0, "downloads", variantsJson()) }
-            }
-        }
-    }
-    private var systemVoiceEngine: SystemVoices? = null
-    @Synchronized private fun systemVoices(): SystemVoices = systemVoiceEngine ?: SystemVoices(this) {
+    /** NLLB 1.3B, GigaAM and the Piper voices, downloaded on first launch (see BootstrapActivity). */
+    private val downloads: ModelDownloads? by lazy { ModelDownloads.get(applicationContext) }
+    private val downloadListener: () -> Unit = {
         runOnUiThread { if (!isDestroyed) screen.send(0, "downloads", variantsJson()) }
-    }.also { systemVoiceEngine = it }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -121,6 +113,7 @@ class MainActivity : Activity() {
         ModelCache.memoryLow = { ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }.lowMemory }
         screen = ConversationScreen(this, DeviceBridge(this))
         setContentView(screen)
+        downloads?.listen(downloadListener)
     }
 
     override fun onStart() {
@@ -147,7 +140,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        systemVoiceEngine?.shutdown()
+        downloads?.unlisten(downloadListener)
         screen.removeJavascriptInterface("NikitaPlatform")
         (screen.parent as? android.view.ViewGroup)?.removeView(screen)
         screen.destroy()
@@ -159,12 +152,14 @@ class MainActivity : Activity() {
     internal fun statusJson(): String {
         val dir = root()
         val problem = issue(dir)
-        val voices = if (problem == null) ShonaVoice.available(dir) else emptyList()
+        val voice = problem == null && ShonaVoice.available(dir)
         val options = JSONArray()
-        for (voice in voices) options.put(JSONObject().put("id", voice.id).put("name", voice.label))
+        if (voice) options.put(JSONObject().put("id", ShonaVoice.ID).put("name", ShonaVoice.LABEL))
+        val missing = downloads?.missing()?.map { it.title } ?: listOf("модели для скачивания")
         return JSONObject().put("translation", problem == null).put("asr", problem == null)
-            .put("shonaTts", voices.isNotEmpty()).put("shonaVoices", options)
-            .put("defaultShonaVoice", voices.firstOrNull()?.id ?: "").put("issue", problem ?: "").toString()
+            .put("shonaTts", voice).put("shonaVoices", options)
+            .put("defaultShonaVoice", if (voice) ShonaVoice.ID else "")
+            .put("missing", JSONArray(missing)).put("issue", problem ?: "").toString()
     }
     private fun models(): File {
         val path = root()
@@ -280,9 +275,9 @@ class MainActivity : Activity() {
                 if (issue(path) != null) return@execute
                 val steps = listOf<() -> Boolean>(
                     // The translator first: a recording hides the recognizer's load, nothing hides the translator's.
-                    { translator(path).warm(src, dst, beam = !fastTranslation) },
+                    { translator().warm(src, dst, beam = !fastTranslation) },
                     { warmRecognizer(path, src) },
-                    { warmVoice(path, dst, voiceId) }
+                    { warmVoice(path, dst) }
                 )
                 for (step in steps) {
                     if (waiting.get() > 0 || !foreground) break
@@ -304,108 +299,86 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---- Variants for comparison (test build) ----
+    // ---- Standard models: NLLB 1.3B, GigaAM and Piper are downloaded, EveryVoice and MMS (Shona) are built in ----
 
-    private fun translator(path: File) = Nllb(Variants.translator(path, downloads).directory)
-
-    /** The downloaded GigaAM model when it is selected for Russian, otherwise null (MMS). */
-    private fun gigaAm(lang: String): File? {
-        if (lang != "rus") return null
-        val store = downloads ?: return null
-        val id = Variants.russianAsr
-        if (store.pack(id)?.kind != "asr-ru" || !store.isReady(id)) return null
-        return File(store.directory(id), "model.onnx")
+    /** A downloaded pack's folder, or an error that tells the user how to finish the download. */
+    private fun pack(id: String): File {
+        val store = downloads ?: error("Хранилище моделей недоступно.")
+        val pack = store.pack(id) ?: error("Неизвестная модель $id.")
+        check(store.isReady(id)) {
+            if (store.busy()) "${pack.title} ещё скачивается. Подождите окончания загрузки в настройках."
+            else "${pack.title} не скачана. Откройте настройки и нажмите «Скачать модели»."
+        }
+        return store.directory(id)
     }
 
-    private fun recognizerLabel(lang: String) = if (gigaAm(lang) != null) "GigaAM" else "MMS"
+    private fun translator() = Nllb(pack(Variants.TRANSLATOR))
+
+    private fun gigaAm(): File = File(pack(Variants.RUSSIAN_ASR), "model.onnx")
+
+    private fun recognizerLabel(lang: String) = if (lang == "rus") "GigaAM" else "MMS"
 
     private fun recognize(path: File, lang: String, recording: () -> FloatArray): String {
-        val giga = gigaAm(lang) ?: return MmsAsr(path).transcribe(lang, recording)
+        if (lang != "rus") return MmsAsr(path).transcribe(lang, recording)
+        val giga = gigaAm()
         // Load the recognizer while the microphone is still collecting, like MMS does.
         SherpaModels.warmGigaAm(giga)
         return SherpaModels.transcribeGigaAm(giga, recording())
     }
 
-    private fun warmRecognizer(path: File, lang: String): Boolean {
-        val giga = gigaAm(lang) ?: return MmsAsr(path).warm(lang)
-        return SherpaModels.warmGigaAm(giga)
-    }
+    private fun warmRecognizer(path: File, lang: String): Boolean =
+        if (lang == "rus") SherpaModels.warmGigaAm(gigaAm()) else MmsAsr(path).warm(lang)
 
-    private fun piperModel(voice: String): File? {
-        val store = downloads ?: return null
-        if (store.pack(voice)?.kind != "voice-ru" || !store.isReady(voice)) return null
-        return File(store.directory(voice), "model.onnx")
-    }
+    private fun piperModel(voice: String): File = File(pack(voice), "model.onnx")
 
     private fun espeakData(): File = checkNotNull(downloads).file("espeak-ng-data")
 
-    private fun warmVoice(path: File, lang: String, voiceId: String): Boolean {
-        if (lang == "rus") {
-            val voice = Variants.russianVoice
-            if (voice.startsWith("system:")) return true
-            piperModel(voice)?.let { return SherpaModels.warmPiper(it, espeakData()) }
-        }
-        return SpeechOutput.warm(path, lang, voiceId)
-    }
+    private fun warmVoice(path: File, lang: String): Boolean =
+        if (lang == "rus") SherpaModels.warmPiper(piperModel(Variants.russianVoice), espeakData())
+        else SpeechOutput.warm(path)
 
-    /** Choices for the comparison section: translators, Russian voices and recognizers, and downloads. */
+    /** Settings: Russian voices and the download state of the standard models. */
     internal fun variantsJson(): String {
         val store = downloads
-        fun option(id: String, name: String, ready: Boolean, bytes: Long = 0) =
-            JSONObject().put("id", id).put("name", name).put("ready", ready).put("bytes", bytes)
-        val translators = JSONArray().put(option(Variants.BUILTIN_TRANSLATOR, "NLLB 600M · встроена", true))
-        val voices = JSONArray().put(option(Variants.BUILTIN_RUSSIAN_VOICE, "MMS · встроен", true))
-        val recognizers = JSONArray().put(option(Variants.BUILTIN_RUSSIAN_ASR, "MMS · встроено", true))
+        val voices = JSONArray()
         if (store != null) for (pack in store.packs()) {
-            val list = when (pack.kind) {
-                "translation" -> translators
-                "voice-ru" -> voices
-                "asr-ru" -> recognizers
-                else -> null
-            }
-            list?.put(option(pack.id, pack.title, store.isReady(pack.id), pack.bytes))
+            if (pack.kind != Variants.RUSSIAN_VOICE_KIND) continue
+            voices.put(JSONObject().put("id", pack.id).put("name", pack.title).put("ready", store.isReady(pack.id)))
         }
-        runCatching { systemVoices().russian() }.getOrDefault(emptyList()).forEach { (id, name) -> voices.put(option(id, name, true)) }
-        return JSONObject().put("downloadsAllowed", store != null)
+        return JSONObject().put("defaultRuVoice", Variants.DEFAULT_RUSSIAN_VOICE)
+            .put("translator", Variants.TRANSLATOR_LABEL)
             .put("downloads", store?.statusJson() ?: JSONObject().put("packs", JSONArray()))
-            .put("translators", translators).put("ruVoices", voices).put("ruAsr", recognizers).toString()
+            .put("ruVoices", voices).toString()
     }
 
     internal fun downloadAction(action: String, packId: String) {
         val store = downloads ?: return
         when (action) {
-            "refresh" -> store.refresh()
+            "download-all" -> store.downloadAll()
             "download" -> store.download(packId)
             "cancel" -> store.cancel(packId)
-            "delete" -> {
-                // Close loaded models first: a pack in use must not lose its files underneath a session.
-                ModelCache.clear()
-                worker.execute {
-                    SherpaModels.clear()
-                    store.delete(packId)
-                }
-            }
         }
     }
 
-    /** Translate one text with every available model and route, reporting each result as it is ready. */
+    /** Translate one text directly and via English, reporting each result as it is ready. */
     internal fun compare(id: Int, text: String, from: String, to: String) {
         val op = newOperation(id) ?: return
         work(op, "compare") {
             require(text.codePointCount(0, text.length) <= 2000 && text.isNotBlank()) { "Введите от 1 до 2000 символов." }
             val src = language(from)
             val dst = language(to)
-            val path = models()
+            models()
             val results = JSONArray()
-            for (candidate in Variants.translators(path, downloads)) {
+            val translator = translator()
+            run {
                 for (via in listOf(false, true)) {
                     if (op.cancelled) throw InterruptedException()
                     ModelCache.takeLoadMillis()
                     val started = SystemClock.elapsedRealtime()
-                    val item = JSONObject().put("modelId", candidate.id).put("model", candidate.label)
+                    val item = JSONObject().put("modelId", Variants.TRANSLATOR).put("model", Variants.TRANSLATOR_LABEL)
                         .put("viaEnglish", via).put("route", Variants.routeLabel(src, dst, via))
                     try {
-                        item.put("text", Nllb(candidate.directory).translate(text, src, dst, beam = !fastTranslation, viaEnglish = via))
+                        item.put("text", translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via))
                     } catch (e: InterruptedException) {
                         throw e
                     } catch (e: Exception) {
@@ -429,11 +402,12 @@ class MainActivity : Activity() {
             require(text.codePointCount(0, text.length) <= 2000 && text.isNotBlank()) { "Введите от 1 до 2000 символов." }
             val src = language(from)
             val dst = language(to)
-            val chosen = Variants.translator(models(), downloads)
+            models()
+            val translator = translator()
             val via = Variants.viaEnglish(src, dst)
-            val label = chosen.label + " · " + Variants.routeLabel(src, dst, via)
+            val label = Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via)
             runOnUiThread { if (active === op) screen.send(op.id, "variant", label) }
-            Nllb(chosen.directory).translate(text, src, dst, beam = !fastTranslation, viaEnglish = via)
+            translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via)
         }
     }
 
@@ -442,33 +416,23 @@ class MainActivity : Activity() {
         val path = root()
         if (path == null) { end(op, "Хранилище приложения недоступно."); return }
         if (lang == "ru") {
-            val voice = voiceId.ifBlank { Variants.russianVoice }
+            // Russian is spoken by Piper; [voiceId] previews another Piper voice from the settings.
+            val voice = voiceId.takeIf { it.startsWith("piper-ru-") } ?: Variants.russianVoice
             val alive = {
                 if (op.cancelled || active !== op) throw java.util.concurrent.CancellationException("Озвучивание остановлено.")
             }
-            if (voice.startsWith("system:")) {
-                work(op, "tts") {
-                    require(text.isNotBlank() && text.length <= 12000) { "Не удалось озвучить текст такой длины." }
-                    systemVoices().speak(text, voice, alive)
-                    ""
-                }
-                return
+            work(op, "tts") {
+                require(text.isNotBlank() && text.length <= 12000) { "Не удалось озвучить текст такой длины." }
+                SherpaModels.speakPiper(text, piperModel(voice), espeakData(), alive)
+                ""
             }
-            val piper = piperModel(voice)
-            if (piper != null) {
-                work(op, "tts") {
-                    require(text.isNotBlank() && text.length <= 12000) { "Не удалось озвучить текст такой длины." }
-                    SherpaModels.speakPiper(text, piper, espeakData(), alive)
-                    ""
-                }
-                return
-            }
+            return
         }
         val engine = SpeechOutput(applicationContext, path)
         op.audio = engine
         work(op, "tts") {
             require(text.isNotBlank() && text.length <= 12000) { "Не удалось озвучить текст такой длины." }
-            engine.speak(text, language(lang), voiceId)
+            engine.speak(text, language(lang))
             ""
         }
     }
@@ -604,7 +568,7 @@ class MainActivity : Activity() {
         // Load the models while the first chunk is being spoken.
         worker.execute {
             runCatching {
-                if (!op.cancelled) translator(path).warm(src, dst, beam = !fastTranslation)
+                if (!op.cancelled) translator().warm(src, dst, beam = !fastTranslation)
                 if (!op.cancelled) warmRecognizer(path, src)
             }
         }
@@ -658,10 +622,9 @@ class MainActivity : Activity() {
                 // The recognizer gives no punctuation. Each phrase ends at a pause, so it becomes a sentence:
                 // run-on input makes the translator merge or skip whole phrases.
                 val sentences = texts.map(::sentence)
-                val chosen = Variants.translator(path, downloads)
                 val via = Variants.viaEnglish(src, dst)
-                val variant = chosen.label + " · " + Variants.routeLabel(src, dst, via) + " · " + recognizerLabel(src)
-                val translator = Nllb(chosen.directory)
+                val variant = Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via) + " · " + recognizerLabel(src)
+                val translator = translator()
                 val parts = mutableListOf<String>()
                 for (sentence in sentences) {
                     if (op.cancelled) return@execute

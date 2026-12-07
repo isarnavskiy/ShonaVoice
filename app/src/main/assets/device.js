@@ -33,7 +33,7 @@ if (!Promise.prototype.finally) {
   let serial = 0;
   let speech = null;
   const recentTranslations = new Map();
-  // Model and route of the latest translation, when variants are compared (test build).
+  // Model and route of the latest translation, shown under it and saved in the journal.
   let lastVariant = '';
   function request(start, event, signal) {
     const id = ++serial;

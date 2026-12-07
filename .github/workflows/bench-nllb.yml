@@ -29,7 +29,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/source"
           gh release download v1.0.4 --repo "$GITHUB_REPOSITORY" --pattern ShonaVoice-Offline.apk --dir "$RUNNER_TEMP/source"
-          python tools/prepare_models.py --apk "$RUNNER_TEMP/source/ShonaVoice-Offline.apk"
+          python tools/prepare_models.py --source-pack --apk "$RUNNER_TEMP/source/ShonaVoice-Offline.apk"
           rm -rf "$RUNNER_TEMP/source"
       - name: Benchmark
         run: |

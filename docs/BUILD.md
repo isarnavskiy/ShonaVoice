@@ -12,13 +12,21 @@
 python tools/prepare_models.py --apk "/path/to/ShonaVoice-Offline.apk"
 ```
 
-В Windows, если Python установлен через Python Launcher, используйте `py -3` вместо `python`. При успешной проверке появится сообщение `All 16 model files are ready.` Скрипт проверяет SHA-256 исходного APK и каждого извлечённого файла. Повторный запуск проверяет уже извлечённые файлы и заменяет повреждённые копии. Индекс моделей находится в [tools/release-pack.json](../tools/release-pack.json).
+В Windows, если Python установлен через Python Launcher, используйте `py -3` вместо `python`. При успешной проверке появится сообщение `All 6 model files are ready.` Скрипт проверяет SHA-256 исходного APK и каждого извлечённого файла. Повторный запуск проверяет уже извлечённые файлы и заменяет повреждённые копии. Индекс встроенных моделей находится в [tools/release-pack.json](../tools/release-pack.json), индекс исходного APK — в [tools/source-pack-v1.0.4.json](../tools/source-pack-v1.0.4.json). Файлы прежних версий (NLLB 600M, голоса MMS) скрипт удаляет из `model-assets`, чтобы они не попали в APK.
+
+3. Скачайте нативную библиотеку sherpa-onnx для голосов Piper и распознавания GigaAM:
+
+```console
+tools/variants/fetch_sherpa.sh
+```
+
+NLLB 1.3B, GigaAM и голоса Piper не входят в APK: приложение скачивает их при первом запуске по списку `app/src/main/assets/standard-models.json`.
 
 | Что проверяет скрипт | Значение для v1.0.4 |
 | --- | --- |
 | Размер скачанного APK | 1 678 283 957 байт |
 | SHA-256 скачанного APK | `e60e3d71952bec12bdd4ee8ec11a077d7f806c0537f2a1e58f09e41ecfb5134b` |
-| Проверенные файлы моделей | 16, всего 2 212 985 165 байта |
+| Проверенные файлы моделей | 6 из 16 (распознавание шона и EveryVoice), всего 1 146 034 003 байта |
 | Каталог моделей на компьютере | `model-assets/embedded_models/` |
 | Каталог моделей в новом APK | `assets/embedded_models/` |
 

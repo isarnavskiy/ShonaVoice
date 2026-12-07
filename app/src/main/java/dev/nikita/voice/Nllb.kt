@@ -9,7 +9,7 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.util.Locale
 
-/** [directory] holds encoder.onnx, decoder.onnx, config.json and the tokenizer: the built-in 600M model or a downloaded one. */
+/** [directory] holds encoder.onnx, decoder.onnx, config.json and the tokenizer of NLLB-200 1.3B, downloaded on first launch. */
 class Nllb(private val directory: File) {
     private val environment = OrtEnvironment.getEnvironment()
     private val tokenizer = File(directory, "sentencepiece.bpe.model").absolutePath
@@ -53,9 +53,9 @@ class Nllb(private val directory: File) {
         val config = JSONObject(File(directory, "config.json").readText())
         // The paired FLEURS check favored beam search into Shona and greedy decoding into Russian.
         val preferBeam = dst == "sna" && beam
-        // The derived decoder serves greedy and beam decoding alike and runs the output layer in INT8,
-        // about 20 times faster per token than the shipped graph. It is prepared once from decoder.onnx.
-        val decoderFile = BeamDecoder.model(directory)
+        // The decoder serves greedy and beam decoding alike: its output layer runs in INT8 and it
+        // returns the next token and the top-4 beam continuations (tools/variants/build_nllb_large.py).
+        val decoderFile = File(directory, "decoder.onnx")
         val encoded = linkedMapOf<String, Encoded>()
         val translations = mutableMapOf<String, String>()
         try {
@@ -382,8 +382,7 @@ class Nllb(private val directory: File) {
 
     /** Load the graphs for the next translation from [src] to [dst] if memory allows. */
     fun warm(src: String, dst: String, beam: Boolean = true): Boolean {
-        // Preparing the derived decoder once takes a few seconds; doing it here keeps it off the first request.
-        val decoder = BeamDecoder.model(directory)
+        val decoder = File(directory, "decoder.onnx")
         val encoder = File(directory, "encoder.onnx")
         return ModelCache.warm(encoder, encoder.length(), ::configure) &&
             ModelCache.warm(decoder, decoder.length(), ::configure) &&

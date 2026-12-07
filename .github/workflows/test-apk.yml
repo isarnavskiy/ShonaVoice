@@ -1,6 +1,6 @@
 name: Test APK
 
-# Builds an installable test APK with all offline models and publishes it on the
+# Builds an installable test APK with the built-in models and publishes it on the
 # "test-build" pre-release (from main) or "test-variants" (from the variants branch). The test app ("Shona Voice Test", dev.nikita.voice.offline.test)
 # installs next to the release app, so its favorites and settings are not touched.
 on:
@@ -10,6 +10,9 @@ on:
     paths:
       - 'app/**'
       - 'tools/release-pack.json'
+      - 'tools/source-pack-v1.0.4.json'
+      - 'tools/prepare_models.py'
+      - 'tools/variants/fetch_sherpa.sh'
       - 'tools/ci/**'
       - '.github/workflows/test-apk.yml'
       - '*.gradle.kts'
@@ -57,7 +60,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/source"
           df -h /
 
-      - name: Fetch sherpa-onnx for Piper voices and GigaAM (test build only)
+      - name: Fetch sherpa-onnx for Piper voices and GigaAM
         run: tools/variants/fetch_sherpa.sh
 
       - name: Build test APK

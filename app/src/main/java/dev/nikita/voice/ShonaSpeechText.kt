@@ -8,7 +8,6 @@ internal object ShonaSpeechText {
     private val digits = listOf("ziro", "motsi", "piri", "tatu", "ina", "shanu", "tanhatu", "nomwe", "sere", "pfumbamwe")
     private val number = Regex("""\p{N}""")
     private val nonDecimalNumber = setOf(Character.LETTER_NUMBER.toInt(), Character.OTHER_NUMBER.toInt())
-    private val numericSigns = setOf(0x2030, 0x00B0, '#'.code, 0x2116)
     private val spaces = Regex("""[ \t]{2,}""")
 
     private val decimalDigit = Regex("""\p{Nd}""")
@@ -57,7 +56,7 @@ internal object ShonaSpeechText {
                 val digit = Character.digit(cp, 10)
                 val word = when {
                     digit >= 0 -> digits[digit]
-                    Character.getType(cp) in nonDecimalNumber -> unsupported(cp)
+                    Character.getType(cp) in nonDecimalNumber -> numberWord(cp)
                     else -> symbol(text, index, next, cp)
                 }
                 if (word == null) {
@@ -81,7 +80,6 @@ internal object ShonaSpeechText {
         val before = nearest(text, start, backwards = true)
         val after = nearest(text, end, backwards = false)
         val betweenNumbers = Character.isDigit(before) && Character.isDigit(after)
-        val nearNumber = Character.isDigit(before) || Character.isDigit(after)
         val leadingDecimal = Character.isDigit(following) && (previous < 0 || previous.toChar() in "([=+-−" || Character.isSpaceChar(previous))
         return when (cp) {
             '.'.code, 0x066B -> if (inside || leadingDecimal) "chindaguma" else null
@@ -98,10 +96,7 @@ internal object ShonaSpeechText {
             0x00D7 -> "taimiza"
             0x00F7 -> "govanisa"
             else -> {
-                val category = Character.getType(cp)
-                val significant = category == Character.CURRENCY_SYMBOL.toInt() ||
-                    category == Character.MATH_SYMBOL.toInt() || cp in numericSigns
-                if (betweenNumbers || (significant && nearNumber)) unsupported(cp)
+                // Other signs between numbers become a pause, so any text can still be read aloud.
                 null
             }
         }
@@ -119,8 +114,9 @@ internal object ShonaSpeechText {
 
     private fun String.codePointBeforeOrNone(index: Int): Int = if (index > 0) codePointBefore(index) else -1
     private fun String.codePointAtOrNone(index: Int): Int = if (index < length) codePointAt(index) else -1
-    private fun unsupported(cp: Int): Nothing {
-        val sign = String(Character.toChars(cp))
-        throw IllegalArgumentException("Голос шона не может точно прочитать знак «$sign» в числе. Запишите выражение словами.")
+    /** Roman numerals, circled numbers and similar signs: read their whole value digit by digit. */
+    private fun numberWord(cp: Int): String? {
+        val value = Character.getNumericValue(cp)
+        return if (value < 0) null else value.toString().map { digits[it - '0'] }.joinToString(" ")
     }
 }

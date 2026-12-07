@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Puts libsherpa-onnx-jni.so (sherpa-onnx v1.12.29, ONNX Runtime linked statically) into the test
-# build's jniLibs. Piper voices and GigaAM run through it; the Kotlin API in
+# Puts libsherpa-onnx-jni.so (sherpa-onnx v1.12.29, ONNX Runtime linked statically) into the
+# app's jniLibs. Piper voices and GigaAM run through it; the Kotlin API in
 # app/src/main/java/com/k2fsa/sherpa/onnx must come from the same version.
 # Static linking keeps sherpa's ONNX Runtime 1.17 separate from the app's ONNX Runtime 1.22.
 set -euo pipefail
 VERSION=v1.12.29
 ASSET="sherpa-onnx-$VERSION-android-static-link-onnxruntime.tar.bz2"
-DEST="$(cd "$(dirname "$0")/../.." && pwd)/app/src/debug/jniLibs/arm64-v8a"
+DEST="$(cd "$(dirname "$0")/../.." && pwd)/app/src/main/jniLibs/arm64-v8a"
 WORK="$(mktemp -d)"
 cd "$WORK"
 if command -v gh > /dev/null && [ -n "${GH_TOKEN:-}" ]; then

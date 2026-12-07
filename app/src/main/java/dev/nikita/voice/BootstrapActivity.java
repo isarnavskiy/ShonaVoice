@@ -26,18 +26,22 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 public final class BootstrapActivity extends Activity {
-    private enum Phase { IDLE, WORKING, READY, FAILED }
+    private enum Phase { IDLE, WORKING, DOWNLOADING, READY, FAILED }
     private static volatile Phase phase = Phase.IDLE;
     private static volatile int percent = -1;
     private static volatile String problem = "";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ProgressBar bar;
     private TextView heading, detail;
-    private Button retry;
+    private Button retry, skip;
     private boolean launched;
+    /** The user chose to open the app before the downloads finished. */
+    private static volatile boolean skipped;
+    /** The built-in models are in place; only downloads can be missing. */
+    private static volatile boolean extracted;
 
     private static synchronized void prepare(Context app) {
-        if (phase == Phase.WORKING || phase == Phase.READY) return;
+        if (phase == Phase.WORKING || phase == Phase.READY || phase == Phase.DOWNLOADING) return;
         percent = -1;
         problem = "";
         phase = Phase.WORKING;
@@ -56,24 +60,14 @@ public final class BootstrapActivity extends Activity {
                     JSONObject m = items.getJSONObject(i);
                     plan.add(new EmbeddedModelFiles.Model(m.getString("path"), m.getLong("bytes"), m.getString("sha256")));
                 }
-                ZipEntry recipeEntry = apk.getEntry("decoder-beam.json");
-                if (recipeEntry == null) throw new IOException("Не найдена схема подготовки декодера.");
-                JSONObject recipe = new JSONObject(new String(
-                        EmbeddedModelFiles.readSmall(apk.getInputStream(recipeEntry)), StandardCharsets.UTF_8));
-                EmbeddedModelFiles.Model cache = null;
-                for (EmbeddedModelFiles.Model m : plan) {
-                    if (m.path.equals("nllb/decoder.onnx") && m.size == recipe.getLong("source_bytes")
-                            && m.digest.equals(recipe.getString("source_sha256"))) {
-                        String expectedHash = recipe.getString("sha256");
-                        cache = new EmbeddedModelFiles.Model("nllb/decoder-" + expectedHash.substring(0, 16) + ".onnx",
-                                recipe.getLong("bytes"), expectedHash);
-                        break;
-                    }
-                }
-                EmbeddedModelFiles.install(apk, index, plan, new File(files, "models"),
-                        new File(app.getFilesDir(), "verified-models.properties"), cache,
+                File models = new File(files, "models");
+                // Earlier versions shipped NLLB 600M and MMS voices; free the space they took.
+                EmbeddedModelFiles.removeOthers(models, plan);
+                EmbeddedModelFiles.install(apk, index, plan, models,
+                        new File(app.getFilesDir(), "verified-models.properties"), null,
                         (done, total) -> percent = (int) (100 * done / total));
-                phase = Phase.READY;
+                extracted = true;
+                download(app);
             } catch (Exception e) {
                 String msg = e.getLocalizedMessage();
                 if (msg != null && msg.contains("ENOSPC")) msg = "На телефоне закончилось свободное место.";
@@ -81,6 +75,24 @@ public final class BootstrapActivity extends Activity {
                 phase = Phase.FAILED;
             }
         }, "ShonaVoice-Models").start();
+    }
+
+    /** Download NLLB 1.3B, GigaAM and the Piper voices once; the app then works without internet. */
+    private static void download(Context app) {
+        ModelDownloads store = ModelDownloads.get(app);
+        if (store == null) throw new IllegalStateException("Хранилище телефона недоступно.");
+        if (store.missing().isEmpty() || skipped) {
+            phase = Phase.READY;
+            return;
+        }
+        percent = -1;
+        problem = "";
+        phase = Phase.DOWNLOADING;
+        store.downloadAll();
+    }
+
+    private static String gigabytes(long bytes) {
+        return String.format(java.util.Locale.forLanguageTag("ru"), "%.2f", bytes / 1.0e9);
     }
 
     private int dp(int value) { return (int) (getResources().getDisplayMetrics().density * value + 0.5f); }
@@ -124,6 +136,15 @@ public final class BootstrapActivity extends Activity {
             refresh.run();
         });
         body.addView(retry, new LinearLayout.LayoutParams(-2, -2));
+        skip = new Button(this);
+        skip.setText("Открыть без новых моделей");
+        skip.setVisibility(View.GONE);
+        skip.setOnClickListener(v -> {
+            skipped = true;
+            phase = Phase.READY;
+            refresh.run();
+        });
+        body.addView(skip, new LinearLayout.LayoutParams(-2, -2));
         setContentView(body);
         prepare(getApplicationContext());
     }
@@ -139,11 +160,41 @@ public final class BootstrapActivity extends Activity {
                 finish();
                 return;
             }
+            if (state == Phase.DOWNLOADING) {
+                ModelDownloads store = ModelDownloads.get(getApplicationContext());
+                if (store != null && store.missing().isEmpty()) {
+                    phase = Phase.READY;
+                    handler.post(this);
+                    return;
+                }
+                if (store != null && !store.busy()) {
+                    String error = store.error();
+                    problem = (error.isEmpty() ? "Не удалось скачать модели." : error) +
+                            " Проверьте интернет и нажмите «Повторить». Уже скачанное сохранится.";
+                    phase = Phase.FAILED;
+                    handler.post(this);
+                    return;
+                }
+                kotlin.Pair<Long, Long> progress = store == null ? new kotlin.Pair<>(0L, 1L) : store.progress();
+                long done = progress.getFirst(), total = Math.max(1L, progress.getSecond());
+                heading.setText("Скачиваем модели");
+                detail.setText("Один раз скачиваем переводчик NLLB 1.3B, распознавание русской речи GigaAM и голоса Piper. " +
+                        "Потом приложение работает без интернета.\n\n" + gigabytes(done) + " из " + gigabytes(total) + " ГБ");
+                bar.setVisibility(View.VISIBLE);
+                bar.setIndeterminate(false);
+                bar.setProgress((int) (100 * done / total));
+                retry.setVisibility(View.GONE);
+                skip.setVisibility(View.GONE);
+                handler.postDelayed(this, 500);
+                return;
+            }
             if (state == Phase.FAILED) {
                 heading.setText("Подготовка прервана");
                 detail.setText(problem);
                 bar.setVisibility(View.GONE);
                 retry.setVisibility(View.VISIBLE);
+                ModelDownloads store = ModelDownloads.get(getApplicationContext());
+                skip.setVisibility(store != null && !store.missing().isEmpty() && extracted ? View.VISIBLE : View.GONE);
                 return;
             }
             int p = percent;
@@ -154,6 +205,7 @@ public final class BootstrapActivity extends Activity {
             bar.setIndeterminate(p < 0);
             if (p >= 0) bar.setProgress(p);
             retry.setVisibility(View.GONE);
+            skip.setVisibility(View.GONE);
             handler.postDelayed(this, 220);
         }
     };

@@ -21,4 +21,4 @@ __pycache__/
 .DS_Store
 
 # sherpa-onnx native library, downloaded by tools/variants/fetch_sherpa.sh for the test build
-app/src/debug/jniLibs/
+app/src/main/jniLibs/

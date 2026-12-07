@@ -105,6 +105,32 @@ final class EmbeddedModelFiles {
         return m.digest.equals(hex(sha.digest()));
     }
 
+    /** Delete files under [root] that the current index does not list, for example models of older versions. */
+    static void removeOthers(File root, List<Model> models) throws IOException {
+        if (!root.isDirectory()) return;
+        Set<String> keep = new HashSet<>();
+        for (Model m : models) keep.add(new File(root, m.path).getCanonicalPath());
+        keep.add(new File(root, INDEX).getCanonicalPath());
+        prune(root, keep, root.getCanonicalPath() + File.separator);
+    }
+
+    private static boolean prune(File dir, Set<String> keep, String prefix) throws IOException {
+        File[] items = dir.listFiles();
+        boolean empty = true;
+        if (items != null) for (File item : items) {
+            String path = item.getCanonicalPath();
+            if (!path.startsWith(prefix)) continue; // Never follow a link out of the model folder.
+            if (item.isDirectory()) {
+                if (prune(item, keep, prefix)) item.delete(); else empty = false;
+            } else if (keep.contains(path)) {
+                empty = false;
+            } else if (!item.delete()) {
+                empty = false;
+            }
+        }
+        return empty;
+    }
+
     static void install(ZipFile archive, byte[] index, List<Model> models, File root,
                         File receipts, Model cache, Progress progress) throws IOException {
         directory(root);

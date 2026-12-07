@@ -12,8 +12,8 @@ import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.File
 
 /**
- * Downloaded models that run through sherpa-onnx (test build): Piper voices for Russian, which need
- * espeak-ng phonemes, and GigaAM recognition. sherpa-onnx links its own ONNX Runtime statically,
+ * Downloaded models that run through sherpa-onnx: Piper voices for Russian, which need espeak-ng
+ * phonemes, and GigaAM recognition of Russian speech. sherpa-onnx links its own ONNX Runtime statically,
  * so it does not interfere with the runtime of the built-in models.
  *
  * Called only on the serial inference worker. One voice and one recognizer stay loaded.
@@ -28,7 +28,7 @@ internal object SherpaModels {
         voice?.second?.release()
         voice = null
         check(model.isFile && File(model.parentFile, "tokens.txt").isFile && espeak.isDirectory) {
-            "Голос Piper скачан не полностью. Скачайте его заново в настройках."
+            "Голос Piper скачан не полностью. Откройте настройки и нажмите «Скачать модели»."
         }
         val config = OfflineTtsConfig(
             model = OfflineTtsModelConfig(
@@ -67,7 +67,7 @@ internal object SherpaModels {
         recognizer?.second?.release()
         recognizer = null
         val tokens = File(model.parentFile, "tokens.txt")
-        check(model.isFile && tokens.isFile) { "GigaAM скачан не полностью. Скачайте его заново в настройках." }
+        check(model.isFile && tokens.isFile) { "GigaAM скачан не полностью. Откройте настройки и нажмите «Скачать модели»." }
         val config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = 16000, featureDim = 64),
             modelConfig = OfflineModelConfig(
