@@ -73,6 +73,7 @@ internal class DeviceBridge(private val activity: MainActivity) {
     @JavascriptInterface fun recordingDelete(id: String) { activity.recordings.delete(id) }
     @JavascriptInterface fun recordingDeleteAll() { activity.recordings.deleteAll() }
     @JavascriptInterface fun setLiveDrafts(enabled: Boolean) { MainActivity.liveDrafts = enabled }
+    @JavascriptInterface fun retranslate(id: Int, recording: String) = activity.runOnUiThread { activity.retranslate(id, recording) }
 }
 
 class MainActivity : Activity() {
@@ -776,6 +777,96 @@ class MainActivity : Activity() {
     private fun code(lang: String) = if (lang == "rus") "ru" else "sn"
 
     // ---- Saved recordings ----
+
+    /**
+     * Translates a saved talk again from its audio, start to end. Unlike live translation no sound
+     * is skipped: the recording is cut into pieces of 7 to 12 seconds at the quietest moments, and
+     * only near-silent pieces are left out. The talk's journal entries are replaced when it finishes.
+     */
+    internal fun retranslate(id: Int, recording: String) {
+        val op = newOperation(id) ?: return
+        player.stop()
+        work(op, "retranslate") {
+            val meta = checkNotNull(recordings.meta(recording)) { "Запись не найдена." }
+            val file = checkNotNull(recordings.file(recording)) { "Файл записи не найден." }
+            val src = language(meta.optString("from").ifBlank { "sn" })
+            val dst = language(meta.optString("to").ifBlank { if (src == "sna") "ru" else "sn" })
+            require(src != dst) { "У записи нет направления перевода." }
+            val path = models()
+            val via = Variants.viaEnglish(src, dst)
+            val variant = Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via) + " · " +
+                recognizerLabel(src) + " · по записи"
+            val totalMs = meta.optLong("ms")
+            val startedAt = meta.optLong("at", System.currentTimeMillis())
+            val entries = mutableListOf<JSONObject>()
+            var window = ShortArray(0)
+            var filled = 0
+            var windowRate = 0
+            var consumed = 0L // Samples before the window, at the file's rate.
+            fun piece(pcm: ShortArray, count: Int, rate: Int, startSample: Long) {
+                if (op.cancelled) throw InterruptedException()
+                val offsetMs = startSample * 1000 / rate
+                val lengthMs = count * 1000L / rate
+                runOnUiThread {
+                    if (active === op) screen.send(op.id, "re-progress",
+                        JSONObject().put("ms", offsetMs + lengthMs).put("total", totalMs).put("phrases", entries.size).toString())
+                }
+                // Near-silent pieces (below -60 dBFS) hold nothing to recognize.
+                var energy = 0.0
+                for (i in 0 until count) energy += pcm[i].toDouble() * pcm[i]
+                if (count == 0 || 10 * kotlin.math.log10(energy / count / (32768.0 * 32768.0) + 1e-12) < -60) return
+                val audio = Resampler.to16k(pcm, count, rate)
+                val raw = recognize(path, src) { audio }.trim()
+                if (raw.isEmpty() || !SpeechFilter.plausible(raw, src, audio.size / 16_000.0)) return
+                val text = sentence(if (src == "rus") SpeechFilter.fixRussian(raw) else raw)
+                val translation = translator().translate(text, src, dst, beam = !fastTranslation, viaEnglish = via).trim()
+                if (translation.isEmpty()) return
+                val entry = JSONObject().put("at", startedAt + offsetMs).put("from", code(src)).put("to", code(dst))
+                    .put("source", text).put("translation", translation).put("mode", "live").put("variant", variant)
+                    .put("recording", recording).put("offsetMs", offsetMs).put("lengthMs", lengthMs)
+                entries.add(entry)
+                runOnUiThread { if (active === op) screen.send(op.id, "re-phrase", entry.toString()) }
+            }
+            /** Cuts the window at its quietest 20 ms between 7 and 12 seconds. */
+            fun cut(rate: Int): Int {
+                val frame = rate / 50
+                var best = filled
+                var bestEnergy = Double.MAX_VALUE
+                var at = 7 * rate
+                while (at + frame <= filled) {
+                    var e = 0.0
+                    for (i in at until at + frame) e += window[i].toDouble() * window[i]
+                    if (e < bestEnergy) { bestEnergy = e; best = at + frame / 2 }
+                    at += frame
+                }
+                return best
+            }
+            Recordings.decode(file) { block, count, rate ->
+                if (op.cancelled) return@decode false
+                if (windowRate == 0) { windowRate = rate; window = ShortArray(13 * rate) }
+                var used = 0
+                while (used < count) {
+                    val take = minOf(count - used, window.size - filled)
+                    System.arraycopy(block, used, window, filled, take)
+                    filled += take
+                    used += take
+                    if (filled >= 12 * rate) {
+                        val at = cut(rate)
+                        piece(window, at, rate, consumed)
+                        System.arraycopy(window, at, window, 0, filled - at)
+                        filled -= at
+                        consumed += at
+                    }
+                }
+                true
+            }
+            if (op.cancelled) throw InterruptedException()
+            if (windowRate > 0 && filled > windowRate / 2) piece(window, filled, windowRate, consumed)
+            check(entries.isNotEmpty()) { "В записи не удалось разобрать речь." }
+            journal.replaceRecording(recording, entries)
+            JSONObject().put("phrases", entries.size).toString()
+        }
+    }
 
     internal fun recordingsJson(): String {
         val store = recordings

@@ -70,8 +70,11 @@ internal class LiveCapture(
         try {
             val rate = mic.sampleRate
             // Phrase mode: a phrase ends at a 0.6 s pause once it holds 3 s, at any 1 s pause, or at 12 s.
+            // Speech starts 7 dB above the room's noise and continues while 4 dB above it: with the
+            // former 12 dB a speaker a few meters away, or a video playing over music, was not heard at all.
             val segmenter = LiveSegmenter(rate, { pcm, marks, start -> onSegment(pcm, marks, rate, start) }, onSpeech,
-                pauseMs = 600, endPauseMs = 1000, minSeconds = 3.0, maxSeconds = 12)
+                pauseMs = 600, endPauseMs = 1000, minSeconds = 3.0, maxSeconds = 12,
+                startDb = 7.0, keepDb = 4.0, minDb = -72.0)
             sampleRate = rate
             onOpened(rate)
             this.segmenter = segmenter
