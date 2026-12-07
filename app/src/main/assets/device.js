@@ -301,6 +301,11 @@ if (!Promise.prototype.finally) {
       if (typeof native.retranscribe !== 'function') return null;
       return request(id => native.retranscribe(id, recording, lang), null, signal).promise;
     },
+    // Forget translations kept in memory for repeated requests; part of clearing history.
+    forgetTranslations() {
+      recentTranslations.clear();
+      lastVariant = '';
+    },
     setLiveDrafts(enabled) {
       if (typeof native.setLiveDrafts === 'function') native.setLiveDrafts(!!enabled);
     },
