@@ -269,6 +269,7 @@ main { flex: 1; padding: 0 9px 87px; padding: 0 9px calc(87px + env(safe-area-in
 .live-note { color: var(--message); font-size: .8rem; line-height: 1.4; border-top: 1px solid var(--divider); padding-top: 8px; }
 .journal-item.linked { cursor: pointer; }
 .journal-item .head .play { margin-left: auto; }
+.journal-item .head .play + .play { margin-left: 4px; }
 .player-row { display: grid; grid-template-columns: 1fr 44px 56px 44px 1fr; align-items: center; justify-items: center; gap: 8px; }
 .player-row .time { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; justify-self: start; }
 .player-row #durTime { justify-self: end; }
@@ -649,6 +650,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
             <div class="menu-wrap">
               <button type="button" class="icon" id="recMenuButton" aria-label="Ещё: перевести заново или удалить" aria-haspopup="menu" aria-expanded="false"><i data-i="more"></i></button>
               <div class="menu" id="recMenu" role="menu" hidden>
+                <button type="button" role="menuitem" id="recToTranslator"><i data-i="use"></i>Открыть текст в окне перевода</button>
                 <button type="button" role="menuitem" id="recRetranslate"><i data-i="live"></i>Перевести запись заново</button>
                 <button type="button" role="menuitem" id="recRetranslateOther"><i data-i="swap"></i><span></span></button>
                 <button type="button" role="menuitem" id="recDelete" class="danger"><i data-i="trash"></i>Удалить эту запись</button>
@@ -704,6 +706,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
   <div class="fix-more">
     <button type="button" class="linkbtn" id="fixAgain"><i data-i="history"></i>Расслышать заново</button>
     <button type="button" class="linkbtn" id="fixTranslations"><i data-i="swap"></i>Другие переводы этого текста</button>
+    <button type="button" class="linkbtn" id="fixToTranslator"><i data-i="use"></i>Открыть в окне перевода</button>
   </div>
   <details class="fix-own" id="fixOwn">
     <summary>Написать, что сказано, самому</summary>
@@ -1485,6 +1488,8 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     $('empty').hidden = !!rows.length;
   }
   function changeView(v) {
+    // Tapping «Журнал» inside the journal goes back to its list; coming from another tab keeps an open recording.
+    const wasJournal = !$('journal').hidden;
     voice.cancel();
     invalidate();
     speechStop();
@@ -1506,7 +1511,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     if (v === 'journal') {
       $('journalFilter').value = '';
       $('journalStatus').hidden = true;
-      if (openRecording) closeRecordingView(false);else renderJournal();
+      if (openRecording && wasJournal) closeRecordingView(false);else if (openRecording) renderRecordingView();else renderJournal();
     } else if (v !== 'translate') {
       $('collectionTitle').textContent = names[v];
       $('filter').value = '';
@@ -1669,6 +1674,18 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
       item.classList.add('linked');
       item.onclick = () => openRecordingView(e.recording, e.offsetMs);
     }
+    // Any phrase can go back to the translator, to be edited, translated again or listened to.
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.className = 'play only';
+    use.innerHTML = icon('use');
+    use.title = 'В окно перевода';
+    use.setAttribute('aria-label', 'Открыть в окне перевода: ' + e.source.slice(0, 80));
+    use.onclick = event => {
+      event.stopPropagation();
+      openInTranslator([e]);
+    };
+    head.append(use);
     src.className = 'src';
     src.textContent = e.source;
     src.lang = e.from;
@@ -2049,6 +2066,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     $('recMeta').textContent = direction2(src, dst) + ' · ' + minutes(r.ms || 0) + ' · ' + (entries.length ? phrasesLabel(entries.length) : 'без перевода') + (document.documentElement.dataset.minimal === 'on' ? '' : ' · ' + megabytes(r.bytes || 0));
     $('recRetranslateOther').lastChild.textContent = 'Говорили ' + inLang[dst] + ': перевести ' + fromLang[dst];
     $('recRetranslate').lastChild.textContent = entries.length ? 'Перевести запись заново' : 'Перевести запись';
+    $('recToTranslator').hidden = !entries.length;
     // Phrases
     const list = $('recPhrases');
     list.replaceChildren();
@@ -3336,6 +3354,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
       source: $('input').value.trim(),
       translation: result,
       title: 'Голосовая фраза · ' + direction2(src, dst),
+      inTranslator: true,
       keep(item, variant) {
         device.replacePhrase({ from: src, to: dst, recording, oldSource: this.source, source: item.source, translation: item.translation, variant });
         if (voiceRecording !== recording || from !== src) return;
@@ -3504,6 +3523,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     $('fixPlay').replaceChildren(playButton(ctx.recording, 'fix:' + ctx.recording + ':' + ctx.fromMs, ctx.fromMs, end, 'Прослушать'));
     $('fixText').value = ctx.source;
     $('fixOwn').open = false;
+    $('fixToTranslator').hidden = !!ctx.inTranslator;
     $('fixStatus').textContent = '';
     renderFixCurrent();
     if (!$('fixDialog').open) $('fixDialog').showModal();
@@ -3532,6 +3552,58 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     }
   };
   $('rehearVoice').onclick = () => openPhraseFix(voicePhraseFix());
+  $('fixToTranslator').onclick = () => {
+    const ctx = fixCtx;
+    if (ctx) openInTranslator([{ from: ctx.src, to: ctx.dst, source: ctx.source, translation: ctx.translation }]);
+  };
+  $('recToTranslator').onclick = () => openInTranslator(recPhrases);
+  // ---- Journal text back in the translator: edit it, translate again, listen in either language ----
+  function openInTranslator(entries) {
+    const list = entries.filter(e => e && typeof e.source === 'string' && e.source.trim() && typeof e.translation === 'string');
+    if (!list.length) return;
+    const notify = text => {
+      if (openRecording && !$('journal').hidden) showRecStatus(text, false);else message(text);
+    };
+    if (liveJob || phase !== 'idle') {
+      notify('Сначала остановите запись.');
+      return;
+    }
+    const src = list[0].from === 'ru' ? 'ru' : 'sn';
+    // Phrases of one direction, as many as fit in the 2000 characters of the translator.
+    let source = '',
+      translation = '',
+      taken = 0;
+    for (const e of list) {
+      if ((e.from === 'ru' ? 'ru' : 'sn') !== src) continue;
+      const next = (source ? source + ' ' : '') + e.source.trim();
+      if (units(next).length > MAX_INPUT) break;
+      source = next;
+      translation = (translation ? translation + ' ' : '') + e.translation.trim();
+      taken++;
+    }
+    if (!taken) {
+      notify('Фраза длиннее 2000 символов. Скопируйте её и переводите частями.');
+      return;
+    }
+    if ($('fixDialog').open) $('fixDialog').close();
+    closeMenu();
+    changeView('translate');
+    if (recordMode === 'talk') setMode('phrase');
+    voice.cancel();
+    invalidate();
+    speechStop();
+    dropClip();
+    voiceDraft = false;
+    if (from !== src) {
+      from = src;
+      direction();
+    }
+    $('input').value = source;
+    setResult(translation);
+    window.scrollTo(0, 0);
+    if (taken < list.length) message('В окне перевода ' + taken + ' из ' + list.length + ' ' + plural(list.length, 'фразы', 'фраз', 'фраз') + ': больше 2000 символов не помещается.');
+    else if (hintsOn()) message('Текст из журнала. Его можно исправить и перевести заново. Кнопка ⇄ поменяет языки местами, чтобы озвучить оригинал.');
+  }
   $('recorded').onplay = () => speechStop();
   window.addEventListener('pagehide', () => {
     invalidate();
