@@ -90,6 +90,13 @@ if (!Promise.prototype.finally) {
             window.dispatchEvent(new CustomEvent('nikita-voice-recording', {
               detail: value
             }));
+          } else if (type === 'lang') {
+            // Whisper tiny heard which language the phrase is in; the page warns about a wrong direction.
+            try {
+              window.dispatchEvent(new CustomEvent('nikita-voice-lang', {
+                detail: JSON.parse(value)
+              }));
+            } catch (_unused) {}
           } else if (type === 'finishing') {
             this.setPhase('finishing');
             this.onNotice('Обработка записи…');
@@ -255,6 +262,16 @@ if (!Promise.prototype.finally) {
       stop() {
         if (typeof native.recordingStop === 'function') native.recordingStop();
       },
+      pause() {
+        if (typeof native.recordingPause === 'function') native.recordingPause();
+      },
+      resume() {
+        if (typeof native.recordingResume === 'function') native.recordingResume();
+      },
+      // Jump to ms; starts the recording paused there if another one is loaded.
+      seek(id, ms) {
+        if (typeof native.recordingSeek === 'function') native.recordingSeek(id, Math.max(0, ms || 0));
+      },
       share(id, text) {
         if (typeof native.recordingShare === 'function') native.recordingShare(id, text || '');
       },
@@ -269,13 +286,20 @@ if (!Promise.prototype.finally) {
       }
     }),
     // Translate a saved talk again from its audio; onEvent gets 're-progress' and 're-phrase'.
-    retranslate(recording, onEvent, signal) {
+    // With from ('ru' or 'sn') the talk gets that direction first: it was recorded with the wrong one.
+    retranslate(recording, onEvent, signal, from) {
       if (typeof native.retranslate !== 'function') return null;
-      return request(id => native.retranslate(id, recording), (type, value) => {
+      const start = from && typeof native.retranslateFrom === 'function' ? id => native.retranslateFrom(id, recording, from) : id => native.retranslate(id, recording);
+      return request(start, (type, value) => {
         try {
           onEvent(type, JSON.parse(value));
         } catch (_unused) {}
       }, signal).promise;
+    },
+    // Recognize a saved voice phrase again in lang ('ru' or 'sn'); resolves with the text.
+    retranscribe(recording, lang, signal) {
+      if (typeof native.retranscribe !== 'function') return null;
+      return request(id => native.retranscribe(id, recording, lang), null, signal).promise;
     },
     setLiveDrafts(enabled) {
       if (typeof native.setLiveDrafts === 'function') native.setLiveDrafts(!!enabled);

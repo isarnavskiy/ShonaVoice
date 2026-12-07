@@ -9,6 +9,9 @@ import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import com.k2fsa.sherpa.onnx.SpokenLanguageIdentification
+import com.k2fsa.sherpa.onnx.SpokenLanguageIdentificationConfig
+import com.k2fsa.sherpa.onnx.SpokenLanguageIdentificationWhisperConfig
 import java.io.File
 
 /**
@@ -101,6 +104,47 @@ internal object SherpaModels {
 
     fun warmGigaAm(model: File): Boolean = runCatching { asr(model); true }.getOrDefault(false)
 
+    private var identifier: Pair<String, SpokenLanguageIdentification>? = null
+
+    /**
+     * The language Whisper tiny hears in 16 kHz audio (a Whisper code such as "ru" or "sw"), using
+     * at most the first 12 seconds. Whisper knows Russian very well and Shona poorly, so the answer
+     * is only used as Russian or not Russian (see [isRussian]).
+     */
+    @Synchronized
+    fun spokenLanguage(folder: File, audio16k: FloatArray): String {
+        val encoder = File(folder, "tiny-encoder.int8.onnx")
+        val engine = identifier?.takeIf { it.first == folder.path }?.second ?: run {
+            identifier?.second?.release()
+            identifier = null
+            val config = SpokenLanguageIdentificationConfig(
+                whisper = SpokenLanguageIdentificationWhisperConfig(
+                    encoder = encoder.path, decoder = File(folder, "tiny-decoder.int8.onnx").path),
+                numThreads = 2,
+            )
+            SpokenLanguageIdentification(config = config).also { identifier = folder.path to it }
+        }
+        val audio = SpeechTrim.trim(audio16k).let { if (it.size > 12 * 16000) it.copyOf(12 * 16000) else it }
+        if (audio.size < 16000) return ""
+        val stream = engine.createStream()
+        try {
+            stream.acceptWaveform(audio, 16000)
+            return engine.compute(stream)
+        } finally {
+            stream.release()
+        }
+    }
+
+    /** Russian, or a close relative Whisper confuses it with on short or noisy phrases. */
+    fun isRussian(code: String) = code in setOf("ru", "uk", "be", "bg", "sr", "mk")
+
+    /** Release Whisper tiny once it is not needed for a while: it takes about 100 MB. */
+    @Synchronized
+    fun releaseLanguage() {
+        identifier?.second?.release()
+        identifier = null
+    }
+
     /** Release native models, for example when Android reports low memory. */
     @Synchronized
     fun clear() {
@@ -108,6 +152,8 @@ internal object SherpaModels {
         voice = null
         recognizer?.second?.release()
         recognizer = null
+        identifier?.second?.release()
+        identifier = null
     }
 
     private fun pieces(audio: FloatArray): List<IntRange> {

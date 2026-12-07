@@ -138,6 +138,14 @@ internal class Recordings(private val folder: File) {
         return if (file.isFile) runCatching { JSONObject(file.readText()) }.getOrNull() else null
     }
 
+    /** Saves a corrected direction, for a talk recorded with the wrong languages. */
+    @Synchronized
+    fun setDirection(id: String, from: String, to: String) {
+        val meta = meta(id) ?: return
+        meta.put("from", from).put("to", to)
+        writeMeta(id, meta)
+    }
+
     /** The audio file of a recording, or null. */
     fun file(id: String): File? {
         val name = meta(id)?.optString("file") ?: return null

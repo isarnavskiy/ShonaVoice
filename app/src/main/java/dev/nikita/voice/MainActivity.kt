@@ -73,7 +73,15 @@ internal class DeviceBridge(private val activity: MainActivity) {
     @JavascriptInterface fun recordingDelete(id: String) { activity.recordings.delete(id) }
     @JavascriptInterface fun recordingDeleteAll() { activity.recordings.deleteAll() }
     @JavascriptInterface fun setLiveDrafts(enabled: Boolean) { MainActivity.liveDrafts = enabled }
-    @JavascriptInterface fun retranslate(id: Int, recording: String) = activity.runOnUiThread { activity.retranslate(id, recording) }
+    @JavascriptInterface fun retranslate(id: Int, recording: String) = activity.runOnUiThread { activity.retranslate(id, recording, "") }
+    @JavascriptInterface fun retranslateFrom(id: Int, recording: String, from: String) =
+        activity.runOnUiThread { activity.retranslate(id, recording, from) }
+    @JavascriptInterface fun recordingPause() = activity.runOnUiThread { activity.player.pause() }
+    @JavascriptInterface fun recordingResume() = activity.runOnUiThread { activity.player.resume() }
+    @JavascriptInterface fun recordingSeek(id: String, ms: Double) = activity.runOnUiThread { activity.seekRecording(id, ms.toLong()) }
+    /** Recognize a saved voice phrase again in the other language, after a wrong direction. */
+    @JavascriptInterface fun retranscribe(id: Int, recording: String, lang: String) =
+        activity.runOnUiThread { activity.retranscribe(id, recording, lang) }
 }
 
 class MainActivity : Activity() {
@@ -81,6 +89,8 @@ class MainActivity : Activity() {
         // A previous Activity's running native inference must finish before a new one loads weights.
         private val worker = Executors.newSingleThreadExecutor()
         private const val MIC_PERMISSION = 16
+        /** How many of the first live phrases are checked for the spoken language. */
+        private const val LANGUAGE_CHECKS = 4
         // User requests waiting for the worker. Background preparation yields to them between models.
         private val waiting = AtomicInteger()
         private var preparing = false // Read and written on the UI thread.
@@ -107,6 +117,8 @@ class MainActivity : Activity() {
         var drafting = false
         var draftChunk = -1
         var draftSeconds = 0.0
+        /** Phrases checked for the spoken language; only the first few are. Worker thread only. */
+        var languageChecks = 0
     }
 
     private lateinit var screen: ConversationScreen
@@ -137,6 +149,29 @@ class MainActivity : Activity() {
         screen = ConversationScreen(this, DeviceBridge(this))
         setContentView(screen)
         downloads?.listen(downloadListener)
+        fetchLanguagePack()
+    }
+
+    /**
+     * Whisper tiny (100 MB) arrived in 1.5.0 to catch a wrong translation direction. Phones that already have the
+     * other models fetch it by themselves over Wi-Fi; on mobile data it waits for «Скачать модели».
+     */
+    private fun fetchLanguagePack() {
+        val store = downloads ?: return
+        val missing = store.missing()
+        if (missing.size != 1 || missing[0].id != Variants.LANGUAGE_ID) return
+        val network = getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        if (network.isActiveNetworkMetered) return
+        store.download(Variants.LANGUAGE_ID)
+    }
+
+    @Deprecated("Called on Android 13+ too while android:enableOnBackInvokedCallback is off.")
+    override fun onBackPressed() {
+        // The page closes an open recording, menu or dialog first; otherwise Back leaves the app as before.
+        screen.evaluateJavascript("(window.nikitaBack && window.nikitaBack()) ? 'handled' : ''") { result ->
+            @Suppress("DEPRECATION")
+            if (result != "\"handled\"" && !isFinishing) super@MainActivity.onBackPressed()
+        }
     }
 
     override fun onStart() {
@@ -511,6 +546,13 @@ class MainActivity : Activity() {
                     recordings.saveClip(pcm, code(op.inputLanguage!!), "")?.let { saved ->
                         runOnUiThread { if (active === op) screen.send(op.id, "recording-saved", saved) }
                     }
+                    // Warn when the speech is in the other language, before spending time on recognition.
+                    if (pcm.size >= 16_000 * 3 / 2) {
+                        languageEvent(spokenLanguage(pcm), op.inputLanguage!!)?.let { event ->
+                            runOnUiThread { if (active === op) screen.send(op.id, "lang", event) }
+                        }
+                        SherpaModels.releaseLanguage()
+                    }
                     pcm
                 }.trim().also {
                     require(it.isNotBlank()) { "Не удалось разобрать речь. Повторите запись или введите текст." }
@@ -708,6 +750,14 @@ class MainActivity : Activity() {
                 val audio = Resampler.to16k(pcm, pcm.size, rate)
                 val seconds = audio.size / 16_000.0
                 val scaled = marks.map { (it.toLong() * audio.size / pcm.size).toInt() }.toIntArray()
+                // The first long phrases tell whether the speaker uses the chosen language.
+                if (op.languageChecks < LANGUAGE_CHECKS && seconds >= 2.5) {
+                    op.languageChecks++
+                    languageEvent(spokenLanguage(audio), src, seq)?.let { event ->
+                        runOnUiThread { if (active === op) screen.send(op.id, "live-lang", event) }
+                    }
+                    if (op.languageChecks >= LANGUAGE_CHECKS) SherpaModels.releaseLanguage()
+                }
                 // Recognize phrase by phrase: the recognizer trims each one and its output keeps the phrase breaks.
                 val texts = phrases(audio.size, scaled, 16_000).mapNotNull { range ->
                     if (op.cancelled) return@execute
@@ -783,20 +833,25 @@ class MainActivity : Activity() {
      * is skipped: the recording is cut into pieces of 7 to 12 seconds at the quietest moments, and
      * only near-silent pieces are left out. The talk's journal entries are replaced when it finishes.
      */
-    internal fun retranslate(id: Int, recording: String) {
+    internal fun retranslate(id: Int, recording: String, from: String) {
         val op = newOperation(id) ?: return
         player.stop()
         work(op, "retranslate") {
             val meta = checkNotNull(recordings.meta(recording)) { "Запись не найдена." }
             val file = checkNotNull(recordings.file(recording)) { "Файл записи не найден." }
-            val src = language(meta.optString("from").ifBlank { "sn" })
-            val dst = language(meta.optString("to").ifBlank { if (src == "sna") "ru" else "sn" })
+            // [from] fixes a talk recorded with the wrong direction; the new direction is saved with it.
+            if (from == "ru" || from == "sn") recordings.setDirection(recording, from, if (from == "ru") "sn" else "ru")
+            val fixed = checkNotNull(recordings.meta(recording))
+            val src = language(fixed.optString("from").ifBlank { "sn" })
+            val dst = language(fixed.optString("to").ifBlank { if (src == "sna") "ru" else "sn" })
             require(src != dst) { "У записи нет направления перевода." }
             val path = models()
             val via = Variants.viaEnglish(src, dst)
             val variant = Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via) + " · " +
                 recognizerLabel(src) + " · по записи"
             val totalMs = meta.optLong("ms")
+            // A voice phrase stays a voice phrase in the journal; a talk keeps its phrases grouped.
+            val mode = if (meta.optString("mode") == "voice") "voice" else "live"
             val startedAt = meta.optLong("at", System.currentTimeMillis())
             val entries = mutableListOf<JSONObject>()
             var window = ShortArray(0)
@@ -822,7 +877,7 @@ class MainActivity : Activity() {
                 val translation = translator().translate(text, src, dst, beam = !fastTranslation, viaEnglish = via).trim()
                 if (translation.isEmpty()) return
                 val entry = JSONObject().put("at", startedAt + offsetMs).put("from", code(src)).put("to", code(dst))
-                    .put("source", text).put("translation", translation).put("mode", "live").put("variant", variant)
+                    .put("source", text).put("translation", translation).put("mode", mode).put("variant", variant)
                     .put("recording", recording).put("offsetMs", offsetMs).put("lengthMs", lengthMs)
                 entries.add(entry)
                 runOnUiThread { if (active === op) screen.send(op.id, "re-phrase", entry.toString()) }
@@ -871,6 +926,49 @@ class MainActivity : Activity() {
     internal fun recordingsJson(): String {
         val store = recordings
         return JSONObject().put("items", store.list()).put("bytes", store.totalBytes()).toString()
+    }
+
+    internal fun seekRecording(id: String, ms: Long) {
+        if (player.loaded(id)) player.seek(ms) else playRecording(id, "all:$id", ms, 0)
+    }
+
+    /** Whisper tiny's language for [audio16k], or "" when its model is not downloaded or fails. */
+    private fun spokenLanguage(audio16k: FloatArray): String {
+        val store = downloads ?: return ""
+        if (!store.isReady(Variants.LANGUAGE_ID)) return ""
+        return try {
+            SherpaModels.spokenLanguage(store.directory(Variants.LANGUAGE_ID), audio16k)
+        } catch (e: Exception) {
+            Log.w("ShonaVoice", "Language identification skipped", e)
+            ""
+        } catch (e: LinkageError) {
+            ""
+        }
+    }
+
+    /** Event for the page: the language heard and whether it differs from the chosen source. */
+    private fun languageEvent(code: String, src: String, seq: Int = -1): String? {
+        if (code.isEmpty()) return null
+        val russian = SherpaModels.isRussian(code)
+        return JSONObject().put("seq", seq).put("code", code).put("heard", if (russian) "ru" else "sn")
+            .put("mismatch", russian != (src == "rus")).toString()
+    }
+
+    internal fun retranscribe(id: Int, recording: String, lang: String) {
+        val op = newOperation(id) ?: return
+        work(op, "record_and_asr") {
+            val file = checkNotNull(recordings.file(recording)) { "Запись не найдена." }
+            val src = language(lang)
+            val chunks = mutableListOf<FloatArray>()
+            Recordings.decode(file) { block, count, rate -> chunks.add(Resampler.to16k(block, count, rate)); true }
+            val audio = FloatArray(chunks.sumOf { it.size })
+            var at = 0
+            for (c in chunks) { System.arraycopy(c, 0, audio, at, c.size); at += c.size }
+            recordings.setDirection(recording, lang, if (lang == "ru") "sn" else "ru")
+            recognize(models(), src) { audio }.trim().also {
+                require(it.isNotBlank()) { "Не удалось разобрать речь в записи." }
+            }
+        }
     }
 
     internal fun playRecording(id: String, key: String, fromMs: Long, toMs: Long) {

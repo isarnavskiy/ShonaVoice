@@ -10,6 +10,8 @@ internal object Variants {
     const val TRANSLATOR = "nllb-1.3b"
     const val TRANSLATOR_LABEL = "NLLB 1.3B"
     const val RUSSIAN_ASR = "gigaam-ru"
+    /** Whisper tiny, used only to tell Russian speech from Shona. */
+    const val LANGUAGE_ID = "whisper-tiny"
     const val RUSSIAN_VOICE_KIND = "voice-ru"
     const val DEFAULT_RUSSIAN_VOICE = "piper-ru-irina"
 

@@ -208,10 +208,93 @@ main { flex: 1; padding: 0 9px 87px; padding: 0 9px calc(87px + env(safe-area-in
 .journal-session .journal-item:last-child { border-bottom: 0; }
 .journal-item .head { display: flex; align-items: center; gap: 4px; }
 .journal-more { min-height: 1px; }
-.recordings-box { border: 1px solid var(--divider); border-radius: 13px; padding: 4px 12px; margin: 10px 0; }
-.recordings-box summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; font-weight: 620; font-size: .88rem; }
-.recording-row { border-top: 1px solid var(--divider); padding: 8px 0; }
-.recording-row small { color: var(--subtle); font-size: .74rem; display: block; font-variant-numeric: tabular-nums; }
+.play.only { width: 34px; min-height: 34px; padding: 0; justify-content: center; border-radius: 50%; }
+.play.only .ico { width: 13px; height: 13px; }
+/* Menus behind the three-dot buttons keep rare and destructive actions out of the way. */
+.menu-wrap { position: relative; }
+.menu {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 6; min-width: 250px; padding: 6px; display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--divider); border-radius: 14px; box-shadow: 0 10px 30px #0007;
+}
+.menu button { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 12px; border-radius: 10px; text-align: left; font-size: .9rem; color: var(--text); }
+.menu button .ico { width: 19px; height: 19px; color: var(--subtle); }
+.menu button:hover, .menu button:focus-visible { background: var(--tint); }
+.menu button.danger, .menu button.danger .ico { color: var(--record); }
+.menu button:disabled { opacity: .45; }
+.tabs, .segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 8px 0 4px; border-radius: 14px; background: var(--page); }
+.tabs button, .segmented button { min-height: 38px; border-radius: 10px; color: var(--muted); font-size: .86rem; font-weight: 600; }
+.tabs button[aria-selected="true"], .segmented button[aria-selected="true"] { background: var(--tint); color: var(--text); box-shadow: inset 0 0 0 1px var(--divider); }
+#recordingsCount { color: var(--subtle); font-weight: 500; margin-left: 5px; font-variant-numeric: tabular-nums; }
+/* Recording list: one row per recording, the row opens it, the round button plays it in place. */
+.rec-list { display: flex; flex-direction: column; }
+.rec-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 10px; border-top: 1px solid var(--divider); padding: 8px 0; }
+.journal-day + .rec-row { border-top: 0; }
+.rec-row .rec-play { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--tint); color: var(--accent); }
+.rec-row .rec-play .ico { width: 17px; height: 17px; }
+.rec-row .rec-play[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+.rec-open { display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-width: 0; text-align: left; min-height: 44px; justify-content: center; }
+.rec-open .line { display: flex; gap: 8px; align-items: baseline; }
+.rec-open strong { font-size: .93rem; font-weight: 640; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-open .dur { color: var(--subtle); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.rec-open small { color: var(--subtle); font-size: .76rem; }
+.rec-open .snippet { color: var(--muted); font-size: .84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-open .progress-dot { color: var(--accent); }
+/* One recording: the player stays pinned while the text scrolls. */
+.rec-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: -4px -6px 0 -4px; }
+.rec-top-tools { display: flex; align-items: center; gap: 2px; }
+.linkbtn.back { gap: 6px; min-height: 44px; }
+.linkbtn.back .ico { width: 18px; height: 18px; }
+.rec-title { font-size: 1.08rem; margin: 4px 0 2px; }
+.rec-meta { color: var(--subtle); font-size: .8rem; margin: 0 0 8px; font-variant-numeric: tabular-nums; }
+.player {
+  position: sticky; top: 0; z-index: 3; margin: 0 -17px; padding: 8px 17px 6px; background: var(--surface);
+  border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider);
+}
+.player input[type="range"] { width: 100%; height: 32px; margin: 0; -webkit-appearance: none; appearance: none; background: transparent; accent-color: var(--accent); }
+.player input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--divider) var(--fill, 0%)); }
+.player input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%; background: var(--accent); border: 3px solid var(--surface); box-shadow: 0 0 0 1px var(--accent); }
+.player input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--divider); }
+.player input[type="range"]::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
+.player input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); border: 3px solid var(--surface); }
+.live-note { color: var(--message); font-size: .8rem; line-height: 1.4; border-top: 1px solid var(--divider); padding-top: 8px; }
+.journal-item.linked { cursor: pointer; }
+.journal-item .head .play { margin-left: auto; }
+.player-row { display: grid; grid-template-columns: 1fr 44px 56px 44px 1fr; align-items: center; justify-items: center; gap: 8px; }
+.player-row .time { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; justify-self: start; }
+.player-row #durTime { justify-self: end; }
+.play-big { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-text); }
+.play-big .ico { width: 24px; height: 24px; }
+.player .icon .ico { width: 26px; height: 26px; }
+.rec-status { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0 0; padding: 8px 12px; border-radius: 12px; background: var(--tint); color: var(--text); font-size: .84rem; line-height: 1.4; }
+.rec-status .linkbtn { flex: none; }
+.rec-phrases { display: flex; flex-direction: column; }
+.rec-phrase { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 8px; text-align: left; padding: 10px 6px; margin: 0 -6px; border-radius: 12px; overflow-wrap: anywhere; }
+.rec-phrase + .rec-phrase { border-top: 1px solid var(--divider); border-radius: 0; }
+.rec-phrase .at { color: var(--accent); font-size: .78rem; font-weight: 650; font-variant-numeric: tabular-nums; padding-top: 3px; }
+.rec-phrase .dst { font-size: 1.05rem; line-height: 1.38; }
+.rec-phrase .src { color: var(--muted); font-size: .86rem; margin-top: 3px; line-height: 1.4; }
+.rec-phrase[data-now="true"] { background: var(--tint); border-radius: 12px; }
+.rec-phrase[data-now="true"] + .rec-phrase { border-top-color: transparent; }
+.rec-text-dst { font-size: 1.05rem; line-height: 1.55; overflow-wrap: anywhere; padding: 2px 0 6px; }
+.rec-text-dst p { margin: 0 0 12px; cursor: pointer; }
+.rec-text-tools { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
+.rec-original { border-top: 1px solid var(--divider); padding-top: 4px; }
+.rec-original summary { min-height: 42px; display: flex; align-items: center; color: var(--accent); font-size: .86rem; font-weight: 600; cursor: pointer; }
+.rec-original div { color: var(--muted); font-size: .92rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; padding-bottom: 8px; }
+.rec-empty { text-align: center; padding: 18px 0 8px; color: var(--muted); font-size: .88rem; }
+.rec-empty .primary { margin-top: 6px; }
+/* Wrong language: a warning with a one-tap fix. */
+.lang-alert { border: 1.5px solid var(--record); background: var(--record-halo); border-radius: 14px; padding: 10px 12px; margin-top: 8px; }
+.lang-alert p { margin: 0 0 8px; font-size: .86rem; line-height: 1.4; color: var(--text); }
+.lang-alert-tools { display: flex; align-items: center; gap: 14px; }
+.lang-alert-tools .linkbtn { flex: none; min-height: 40px; }
+.lang-alert .primary { min-height: 40px; font-size: .84rem; padding: 0 14px; }
+.live-row { display: flex; gap: 8px; align-items: stretch; }
+.live-row .live-toggle { flex: 1; min-width: 0; }
+.live-swap { flex: none; width: 54px; height: 54px; border-radius: 27px; border: 1px solid var(--divider); color: var(--accent); }
+.live-text { display: flex; flex-direction: column; align-items: center; line-height: 1.25; min-width: 0; text-align: center; }
+.live-bar .live-text small { color: inherit; font-size: .78rem; font-weight: 560; opacity: .92; text-align: center; }
+#translator.live-active .live-swap { display: none; }
 .jump {
   position: fixed; z-index: 4; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom));
   min-height: 40px; padding: 0 16px; border-radius: 20px; background: var(--accent); color: var(--accent-text);
@@ -418,6 +501,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
           </div>
         </div>
       </section>
+      <div class="lang-alert" id="langHint" role="alert" hidden><p></p><div class="lang-alert-tools"><button type="button" class="primary" id="langHintFix"></button><button type="button" class="linkbtn" id="langHintKeep">Оставить</button></div></div>
       <div class="compare-bar" id="compareBar" hidden><button type="button" class="linkbtn" id="compare">Сравнить варианты перевода</button></div>
       <section id="comparePanel" class="compare-panel surface" aria-labelledby="compareTitle" hidden>
         <div class="sec-head"><h2 id="compareTitle">Сравнение вариантов</h2><button type="button" class="linkbtn" id="compareClose"><i data-i="x"></i>Скрыть</button></div>
@@ -425,14 +509,18 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
         <div id="compareList"></div>
       </section>
       <div class="live-bar" id="liveBar">
-        <button type="button" class="live-toggle" id="live" aria-pressed="false"><i data-i="live"></i><span id="liveLabel">Начать непрерывный перевод</span></button>
-        <small id="liveHint">Микрофон остаётся включённым. Каждая фраза переводится, как только говорящий сделает паузу. Разговор и его аудиозапись сохраняются в журнале.</small>
+        <div class="live-row">
+          <button type="button" class="live-toggle" id="live" aria-pressed="false"><i data-i="live"></i><span class="live-text"><span id="liveLabel">Начать перевод разговора</span><small id="liveDir"></small></span></button>
+          <button type="button" class="icon live-swap" id="liveSwap" aria-label="Поменять языки местами" title="Поменять языки местами"><i data-i="swap"></i></button>
+        </div>
+        <small id="liveHint">Микрофон остаётся включённым, каждая фраза переводится на паузе. Разговор и его запись сохраняются в журнале.</small>
         <div class="live-head" id="liveHead" hidden>
           <div class="live-stages">
             <span class="stage" id="stageHear">Запись</span>
             <span class="stage" id="stageWork">Перевожу</span>
           </div>
           <div class="live-meta"><span id="liveStatus" role="status"></span><span id="liveRoute"></span></div>
+          <div class="lang-alert" id="liveLang" role="alert" hidden><p></p><div class="lang-alert-tools"><button type="button" class="primary" id="liveLangSwitch"></button><button type="button" class="linkbtn" id="liveLangKeep">Оставить</button></div></div>
         </div>
       </div>
       <section id="livePanel" class="live-panel surface" aria-label="Разговор" hidden>
@@ -455,23 +543,71 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       <p class="empty" id="empty" hidden></p>
     </section>
     <section id="journal" class="surface collection" aria-labelledby="journalTitle" hidden>
-      <div class="sec-head"><h2 id="journalTitle">Журнал</h2><button type="button" class="linkbtn" id="journalBack"><i data-i="west"></i>К переводу</button></div>
-      <p class="journal-note">Здесь сохраняются все переведённые фразы с датой и временем. Журнал хранится только на этом телефоне.</p>
-      <label class="search"><i data-i="search"></i><input id="journalFilter" type="search" placeholder="Найти в журнале" aria-label="Найти в журнале"></label>
-      <div class="journal-actions">
-        <button type="button" class="primary" id="journalExport"><i data-i="download"></i>Сохранить в файл</button>
-        <button type="button" class="linkbtn" id="journalClear">Очистить журнал</button>
+      <div id="journalHome">
+        <div class="sec-head">
+          <h2 id="journalTitle">Журнал</h2>
+          <div class="menu-wrap">
+            <button type="button" class="icon" id="journalMenuButton" aria-label="Ещё: сохранить или очистить журнал" aria-haspopup="menu" aria-expanded="false"><i data-i="more"></i></button>
+            <div class="menu" id="journalMenu" role="menu" hidden>
+              <button type="button" role="menuitem" id="journalExport"><i data-i="download"></i>Сохранить журнал в файл</button>
+              <button type="button" role="menuitem" id="journalClear"><i data-i="x"></i>Очистить журнал</button>
+              <button type="button" role="menuitem" id="recordingsClear" class="danger"><i data-i="trash"></i>Удалить все записи</button>
+            </div>
+          </div>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Что показать">
+          <button type="button" role="tab" id="tabRecordings" aria-selected="true" aria-controls="recordingList">Записи<span id="recordingsCount"></span></button>
+          <button type="button" role="tab" id="tabPhrases" aria-selected="false" aria-controls="journalList">Все фразы</button>
+        </div>
+        <label class="search"><i data-i="search"></i><input id="journalFilter" type="search" placeholder="Найти слово или фразу" aria-label="Найти в журнале"></label>
+        <p id="journalStatus" class="message" role="status" hidden></p>
+        <div class="rec-list" id="recordingList"></div>
+        <div class="journal-list" id="journalList" hidden></div>
+        <div id="journalMore" class="journal-more"></div>
+        <p class="empty" id="journalEmpty" hidden></p>
+        <p class="journal-note" id="journalNote">Журнал и записи хранятся только на этом телефоне.</p>
       </div>
-      <p id="journalStatus" class="message" role="status" hidden></p>
-      <details class="recordings-box" id="recordingsBox" hidden>
-        <summary id="recordingsSummary">Голосовые записи</summary>
-        <p class="journal-note">Записи разговоров и голосовых фраз хранятся на телефоне. Их можно прослушать, сохранить в «Загрузки» или отправить в мессенджер вместе с текстом.</p>
-        <div id="recordingsList"></div>
-        <button type="button" class="linkbtn" id="recordingsClear">Удалить все записи</button>
-      </details>
-      <div class="journal-list" id="journalList"></div>
-      <div id="journalMore" class="journal-more"></div>
-      <p class="empty" id="journalEmpty" hidden></p>
+      <div id="recordingView" hidden>
+        <div class="rec-top">
+          <button type="button" class="linkbtn back" id="recordingBack"><i data-i="west"></i>Журнал</button>
+          <div class="rec-top-tools">
+            <button type="button" class="icon" id="recShare" aria-label="Отправить запись и текст" title="Отправить"><i data-i="share"></i></button>
+            <button type="button" class="icon" id="recDownload" aria-label="Скачать запись и текст" title="Скачать"><i data-i="download"></i></button>
+            <div class="menu-wrap">
+              <button type="button" class="icon" id="recMenuButton" aria-label="Ещё: перевести заново или удалить" aria-haspopup="menu" aria-expanded="false"><i data-i="more"></i></button>
+              <div class="menu" id="recMenu" role="menu" hidden>
+                <button type="button" role="menuitem" id="recRetranslate"><i data-i="live"></i>Перевести запись заново</button>
+                <button type="button" role="menuitem" id="recRetranslateOther"><i data-i="swap"></i><span></span></button>
+                <button type="button" role="menuitem" id="recDelete" class="danger"><i data-i="trash"></i>Удалить запись</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <h2 id="recTitle" class="rec-title"></h2>
+        <p id="recMeta" class="rec-meta"></p>
+        <div class="player" id="player">
+          <input type="range" id="seek" min="0" max="1000" step="250" value="0" aria-label="Позиция в записи">
+          <div class="player-row">
+            <span id="posTime" class="time">0:00</span>
+            <button type="button" class="icon" id="back10" aria-label="Назад на 10 секунд" title="Назад на 10 секунд"><i data-i="back10"></i></button>
+            <button type="button" class="play-big" id="playPause" aria-label="Слушать запись"><i data-i="play"></i></button>
+            <button type="button" class="icon" id="fwd10" aria-label="Вперёд на 10 секунд" title="Вперёд на 10 секунд"><i data-i="fwd10"></i></button>
+            <span id="durTime" class="time">0:00</span>
+          </div>
+        </div>
+        <div class="rec-status" id="recStatus" role="status" hidden><span></span><button type="button" class="linkbtn" id="recStop">Остановить</button></div>
+        <div class="segmented" role="tablist" aria-label="Как показать текст" id="recViews">
+          <button type="button" role="tab" id="viewPhrases" aria-selected="true">Фразами</button>
+          <button type="button" role="tab" id="viewText" aria-selected="false">Одним текстом</button>
+        </div>
+        <div class="rec-phrases" id="recPhrases"></div>
+        <div class="rec-text" id="recText" hidden>
+          <div class="rec-text-tools"><button type="button" class="play" id="recCopy"><i data-i="copy"></i><span>Копировать перевод</span></button><button type="button" class="play" id="recCopyAll"><i data-i="copy"></i><span>С оригиналом</span></button></div>
+          <div class="rec-text-dst" id="recTextDst"></div>
+          <details class="rec-original"><summary id="recOriginalTitle">Оригинал</summary><div id="recTextSrc"></div></details>
+        </div>
+        <div class="rec-empty" id="recEmpty" hidden><p></p><button type="button" class="primary" id="recTranslateNow">Перевести запись</button></div>
+      </div>
     </section>
   </main>
   <button type="button" class="jump" id="jump" hidden></button>
@@ -530,7 +666,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       <div id="packList"></div>
       <button type="button" class="linkbtn" id="downloadAll" hidden>Скачать модели</button>
     </section>
-    <details class="models-credit"><summary>О приложении и моделях</summary><p>За перевод отвечает NLLB-200 1.3B, за распознавание речи шона — MMS. Meta AI распространяет эти модели по лицензии CC BY-NC 4.0. Русскую речь распознаёт GigaAM v3 от Сбера (лицензия MIT), русским голосом говорит Piper, голос шона EveryVoice OpenBible от multilingual-tts распространяется по лицензии CC BY-SA 4.0.</p><p>В приложении используются ONNX Runtime, sherpa-onnx и SentencePiece. Сведения об исходных моделях, авторах и изменениях включены в APK.</p></details>
+    <details class="models-credit"><summary>О приложении и моделях</summary><p>За перевод отвечает NLLB-200 1.3B, за распознавание речи шона — MMS. Meta AI распространяет эти модели по лицензии CC BY-NC 4.0. Русскую речь распознаёт GigaAM v3 от Сбера (лицензия MIT), язык речи определяет Whisper tiny от OpenAI (лицензия MIT), русским голосом говорит Piper, голос шона EveryVoice OpenBible от multilingual-tts распространяется по лицензии CC BY-SA 4.0.</p><p>В приложении используются ONNX Runtime, sherpa-onnx и SentencePiece. Сведения об исходных моделях, авторах и изменениях включены в APK.</p></details>
     <button type="button" id="feedback" class="linkbtn feedback"><i data-i="comment"></i>Обратная связь<i data-i="east"></i></button>
   </section>
   <section id="feedbackPane" hidden>
@@ -791,7 +927,11 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     download: '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>',
     play: '<path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke="none"/>',
     share: '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4m-7.6 6.8 7.6 4.4"/>',
-    trash: '<path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13"/>'
+    trash: '<path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13"/>',
+    pause: '<path d="M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z" fill="currentColor" stroke="none"/>',
+    more: '<circle cx="12" cy="5" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.7" fill="currentColor" stroke="none"/>',
+    back10: '<path d="M3.8 12a8.2 8.2 0 1 0 2.5-5.9M4 3.5v4h4"/><text x="12.3" y="15.4" font-size="7.6" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none" font-family="system-ui, sans-serif">10</text>',
+    fwd10: '<path d="M20.2 12a8.2 8.2 0 1 1-2.5-5.9M20 3.5v4h-4"/><text x="11.7" y="15.4" font-size="7.6" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none" font-family="system-ui, sans-serif">10</text>'
   };
   function icon(k) {
     return '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' + paths[k] + '</svg>';
@@ -924,7 +1064,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     $('input').readOnly = voiceBusy;
     $('mic').disabled = phase === 'finishing' || pending || !!liveJob;
     $('live').disabled = !liveJob && (phase !== 'idle' || pending);
-    for (const id of ['srcLang', 'dstLang', 'swap']) $(id).disabled = voiceBusy;
+    for (const id of ['srcLang', 'dstLang', 'swap', 'liveSwap']) $(id).disabled = voiceBusy;
     $('copy').disabled = $('save').disabled = $('listen').disabled = !result || voiceBusy || pending;
     $('compare').disabled = !compareJob && (!val.trim() || voiceBusy || pending);
     $('clear').disabled = !val || voiceBusy;
@@ -991,6 +1131,8 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     $('input').setAttribute('aria-label', 'Текст для перевода. ' + langs[from]);
     $('output').lang = dest();
     $('swap').setAttribute('aria-label', 'Поменять языки местами. Исходный язык: ' + langs[from] + ', язык перевода: ' + langs[dest()]);
+    $('input').placeholder = from === 'sn' ? 'Введите текст на шона…' : 'Введите текст по-русски…';
+    if (typeof renderLiveDirection === 'function' && !liveJob) renderLiveDirection();
     prepareModels();
   }
   // Time of each step, shown under the translator so testers can report where a turn spends it.
@@ -1030,6 +1172,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   }
   function setDirection(nextFrom) {
     if (nextFrom === from || phase !== 'idle') return;
+    $('langHint').hidden = true;
     const oldResult = result,
       oldInput = $('input').value;
     if (units(oldResult).length > MAX_INPUT) {
@@ -1220,10 +1363,12 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     document.querySelectorAll('.nav [data-view]').forEach(n => {
       if (n.dataset.view === v) n.setAttribute('aria-current', 'page');else n.removeAttribute('aria-current');
     });
+    closeMenu();
+    if (v !== 'journal' && recordingsApi && playback.state !== 'stopped') recordingsApi.stop();
     if (v === 'journal') {
       $('journalFilter').value = '';
       $('journalStatus').hidden = true;
-      renderJournal();
+      if (openRecording) closeRecordingView(false);else renderJournal();
     } else if (v !== 'translate') {
       $('collectionTitle').textContent = names[v];
       $('filter').value = '';
@@ -1234,7 +1379,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     renderJump();
   }
   document.querySelectorAll('[data-view]').forEach(n => n.onclick = () => changeView(n.dataset.view));
-  $('home').onclick = $('back').onclick = $('journalBack').onclick = () => changeView('translate');
+  $('home').onclick = $('back').onclick = () => changeView('translate');
 
   // Journal of every translated phrase, kept by the Android app in its own storage.
   const two = n => String(n).padStart(2, '0');
@@ -1256,8 +1401,19 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     year: 'numeric'
   });
   const recordingsApi = device && device.recordings && device.recordings.available ? device.recordings : null;
+  const other = lang => lang === 'ru' ? 'sn' : 'ru';
+  // "с шона", "с русского": for buttons that name the spoken language.
+  const fromLang = {
+    ru: 'с русского',
+    sn: 'с шона'
+  };
+  const inLang = {
+    ru: 'по-русски',
+    sn: 'на шона'
+  };
 
-  // ---- Saved recordings: one play button per talk or phrase, share and download ----
+  // ---- Playback of saved recordings. The native player reports {state, id, key, ms, duration} ----
+  let playback = { state: 'stopped', id: '', key: '', ms: 0, duration: 0 };
   let playingKey = '';
   let recordingIndex = new Map();
   function refreshRecordingIndex() {
@@ -1265,162 +1421,98 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     recordingIndex = new Map((data.items || []).map(r => [r.id, r]));
     return data;
   }
-  function playButton(recording, key, fromMs, toMs, label) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'play';
-    button.dataset.playKey = key;
-    button.dataset.label = label;
-    const playing = playingKey === key;
+  function setPlayIcon(button, playing, label) {
     button.setAttribute('aria-pressed', String(playing));
-    button.innerHTML = icon(playing ? 'stop' : 'play') + '<span></span>';
-    button.lastChild.textContent = playing ? 'Стоп' : label;
-    button.onclick = () => {
-      if (playingKey === key) {
-        recordingsApi.stop();
-        return;
-      }
+    button.innerHTML = icon(playing ? 'pause' : 'play') + (button.classList.contains('only') || button.classList.contains('rec-play') ? '' : '<span></span>');
+    if (button.lastChild && button.lastChild.tagName === 'SPAN') button.lastChild.textContent = playing ? 'Пауза' : label;
+    button.setAttribute('aria-label', (playing ? 'Пауза: ' : 'Слушать: ') + label);
+  }
+  // Plays a phrase (fromMs..toMs) or a whole recording; a second press pauses, the next one continues.
+  function togglePlay(recording, key, fromMs, toMs) {
+    if (playback.key === key && playback.state === 'playing') recordingsApi.pause();
+    else if (playback.key === key && playback.state === 'paused') recordingsApi.resume();
+    else {
       speechStop();
       recordingsApi.play(recording, key, fromMs, toMs);
+    }
+  }
+  function playButton(recording, key, fromMs, toMs, label, iconOnly) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = iconOnly ? 'play only' : 'play';
+    button.dataset.playKey = key;
+    button.dataset.label = label;
+    setPlayIcon(button, playingKey === key, label);
+    button.onclick = event => {
+      event.stopPropagation();
+      togglePlay(recording, key, fromMs, toMs);
     };
     return button;
   }
   function renderPlayButtons() {
-    document.querySelectorAll('[data-play-key]').forEach(button => {
-      const playing = button.dataset.playKey === playingKey;
-      button.setAttribute('aria-pressed', String(playing));
-      button.innerHTML = icon(playing ? 'stop' : 'play') + '<span></span>';
-      button.lastChild.textContent = playing ? 'Стоп' : button.dataset.label;
-    });
+    document.querySelectorAll('[data-play-key]').forEach(button => setPlayIcon(button, button.dataset.playKey === playingKey, button.dataset.label));
   }
   window.addEventListener('nikita-playback', ({
     detail
   }) => {
-    const next = detail && detail.state === 'playing' ? detail.key : '';
-    if (detail && detail.error) message(detail.error);
+    if (!detail) return;
+    playback = detail;
+    if (detail.error) message(detail.error);
+    const next = detail.state === 'playing' ? detail.key : '';
     if (next !== playingKey) {
       playingKey = next;
       renderPlayButtons();
     }
+    renderPlayer();
   });
-  function toolButton(iconName, label, action) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'play';
-    button.innerHTML = icon(iconName) + '<span></span>';
-    button.lastChild.textContent = label;
-    button.onclick = action;
-    return button;
+  window.addEventListener('nikita-recordings-message', ({
+    detail
+  }) => {
+    if (openRecording) showRecStatus(detail, false);else message(detail);
+  });
+  window.addEventListener('nikita-voice-recording', ({
+    detail
+  }) => {
+    voiceRecording = detail || '';
+  });
+  const plural = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
+  const phrasesLabel = n => n + ' ' + plural(n, 'фраза', 'фразы', 'фраз');
+  const direction2 = (a, b) => (langs[a] || a || '?') + ' → ' + (langs[b] || b || '?');
+  function journalEntries() {
+    return (device && device.journal ? device.journal.read() : []).filter(e => e && typeof e.source === 'string' && typeof e.translation === 'string');
+  }
+  // Phrases of one recording, in the order they were said.
+  function recordingEntries(id, entries) {
+    return (entries || journalEntries()).filter(e => e.recording === id).sort((a, b) => (a.offsetMs || 0) - (b.offsetMs || 0) || a.at - b.at);
+  }
+  const recordingKind = r => r && r.mode === 'live' ? 'Разговор' : 'Голосовая фраза';
+  function relativeDay(d) {
+    const today = new Date();
+    const start = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const days = Math.round((start(today) - start(d)) / 86400000);
+    return days === 0 ? 'Сегодня' : days === 1 ? 'Вчера' : dayLabel(d);
   }
   // The text of a talk, oldest first, sent along with its audio.
   function talkText(recording) {
-    const entries = (device && device.journal ? device.journal.read() : []).filter(e => e && e.recording === recording).reverse();
+    const entries = recordingEntries(recording);
     const info = recordingIndex.get(recording);
     if (!entries.length) return '';
     const first = new Date(info ? info.at : entries[0].at);
-    const lines = ['Shona Voice · ' + dayLabel(first) + ', ' + hm(first) + ' · ' + (langs[entries[0].from] || entries[0].from) + ' → ' + (langs[entries[0].to] || entries[0].to), ''];
+    const lines = ['Shona Voice · ' + dayLabel(first) + ', ' + hm(first) + ' · ' + direction2(entries[0].from, entries[0].to), ''];
     for (const e of entries) {
       lines.push((typeof e.offsetMs === 'number' ? '[' + minutes(e.offsetMs) + '] ' : '') + e.source);
       lines.push('— ' + e.translation, '');
     }
     return lines.join('\n');
   }
-  // Translating a saved talk again from its audio, so nothing the live pass missed is lost.
-  let retranslating = null;
-  function retranslateButton(recording, statusNode, toFeed) {
-    const button = toolButton('live', 'Перевести запись заново', () => {
-      if (retranslating) {
-        const same = retranslating.recording === recording;
-        retranslating.controller.abort();
-        if (same) return;
-      }
-      if (liveJob) {
-        message('Сначала остановите непрерывный перевод.');
-        return;
-      }
-      speechStop();
-      const controller = new AbortController();
-      const job = { recording, controller, button };
-      retranslating = job;
-      button.lastChild.textContent = 'Остановить';
-      const show = text => {
-        statusNode.textContent = text;
-        statusNode.hidden = false;
-      };
-      show('Готовлю запись…');
-      let divider = null;
-      const promise = device.retranslate(recording, (type, e) => {
-        if (type === 're-progress') {
-          show('Перевожу запись: ' + minutes(e.ms) + (e.total ? ' из ' + minutes(e.total) : '') + ' · фраз: ' + e.phrases);
-        } else if (type === 're-phrase' && toFeed) {
-          feedChange(() => {
-            if (!divider) {
-              divider = document.createElement('div');
-              divider.className = 'live-session';
-              divider.textContent = 'Вся запись, переведённая заново';
-              $('liveFeed').append(divider);
-            }
-            const card = liveCard(-100000 - (e.offsetMs || 0), e);
-            card.dataset.state = 'done';
-            card._parts.dst.textContent = e.translation;
-            card._parts.src.textContent = e.source;
-            card._parts.meta.append(playButton(recording, 'phrase:' + recording + ':' + e.at, e.offsetMs, e.offsetMs + e.lengthMs + 400, 'Слушать'));
-            $('liveFeed').append(card);
-          }, true);
-        }
-      }, controller.signal);
-      if (!promise) {
-        retranslating = null;
-        show('Эта версия приложения не умеет переводить запись заново.');
-        return;
-      }
-      promise.then(value => {
-        let phrases = 0;
-        try {
-          phrases = JSON.parse(value).phrases;
-        } catch (_unused) {}
-        show('Готово: запись переведена заново, фраз: ' + phrases + '. Журнал обновлён.');
-      }, error => show(error.name === 'AbortError' ? 'Остановлено. Журнал не изменён.' : error.message)).finally(() => {
-        if (retranslating === job) retranslating = null;
-        button.lastChild.textContent = 'Перевести запись заново';
-        if (!$('journal').hidden) {
-          const keep = statusNode.textContent;
-          renderJournal();
-          message(keep);
-        }
-      });
-    });
-    return button;
-  }
-  function recordingTools(recording, statusNode, toFeed) {
-    const tools = document.createElement('div');
-    tools.className = 'rec-tools';
-    const info = recordingIndex.get(recording);
-    tools.append(playButton(recording, 'all:' + recording, 0, 0, 'Слушать' + (info && info.ms ? ' · ' + minutes(info.ms) : '')), toolButton('share', 'Отправить', () => recordingsApi.share(recording, talkText(recording))), toolButton('download', 'Скачать', () => {
-      const text = recordingsApi.download(recording, talkText(recording));
-      if (statusNode) {
-        statusNode.textContent = text;
-        statusNode.hidden = false;
-      } else message(text);
-    }));
-    if (info && info.mode === 'live' && statusNode && device.retranslate) tools.append(retranslateButton(recording, statusNode, toFeed));
-    return tools;
-  }
-  window.addEventListener('nikita-recordings-message', ({
-    detail
-  }) => message(detail));
-  window.addEventListener('nikita-voice-recording', ({
-    detail
-  }) => {
-    voiceRecording = detail || '';
-  });
 
-  // ---- Journal: talks grouped with their recording, newest first, rendered in batches while scrolling ----
+  // ---- Journal home: "Записи" (one row per recording) and "Все фразы" (every translated phrase) ----
   const JOURNAL_BATCH = 80;
+  let journalTab = 'recordings';
   let journalBlocks = [];
   let journalShown = 0;
   let journalObserver = null;
-  function journalEntryNode(e, withMeta) {
+  function journalEntryNode(e) {
     const d = new Date(e.at);
     const item = document.createElement('div');
     item.className = 'journal-item';
@@ -1429,12 +1521,15 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       src = document.createElement('div'),
       dst = document.createElement('div');
     head.className = 'head';
-    time.textContent = withMeta ? clock(d) + ' · ' + (langs[e.from] || e.from) + ' → ' + (langs[e.to] || e.to) + ' · ' + (modeNames[e.mode] || e.mode) + (typeof e.variant === 'string' && e.variant ? ' · ' + e.variant : '') : (typeof e.offsetMs === 'number' ? minutes(e.offsetMs) + ' · ' : '') + clock(d);
+    time.textContent = hm(d) + ' · ' + direction2(e.from, e.to) + ' · ' + (modeNames[e.mode] || e.mode) + ($('showTimings').checked && typeof e.variant === 'string' && e.variant ? ' · ' + e.variant : '');
     head.append(time);
     if (recordingsApi && e.recording && recordingIndex.has(e.recording)) {
-      const from = typeof e.offsetMs === 'number' ? e.offsetMs : 0;
-      const to = typeof e.offsetMs === 'number' && e.lengthMs ? e.offsetMs + e.lengthMs + 400 : 0;
-      head.append(playButton(e.recording, 'phrase:' + e.recording + ':' + e.at, from, to, 'Слушать'));
+      const start = typeof e.offsetMs === 'number' ? e.offsetMs : 0;
+      const end = typeof e.offsetMs === 'number' && e.lengthMs ? e.offsetMs + e.lengthMs + 400 : 0;
+      head.append(playButton(e.recording, 'phrase:' + e.recording + ':' + e.at, start, end, 'фраза', true));
+      // The whole recording opens from any of its phrases.
+      item.classList.add('linked');
+      item.onclick = () => openRecordingView(e.recording, e.offsetMs);
     }
     src.className = 'src';
     src.textContent = e.source;
@@ -1442,33 +1537,39 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     dst.className = 'dst';
     dst.textContent = e.translation;
     dst.lang = e.to;
-    item.append(head, src, dst);
+    item.append(head, dst, src);
     return item;
   }
-  function journalSessionNode(group) {
-    const box = document.createElement('section');
-    box.className = 'journal-session';
-    const head = document.createElement('div'),
+  function recordingRow(r, entries) {
+    const row = document.createElement('div');
+    row.className = 'rec-row';
+    const d = new Date(r.at);
+    const label = recordingKind(r) + ' ' + hm(d);
+    const play = playButton(r.id, 'all:' + r.id, 0, 0, label, true);
+    play.className = 'rec-play';
+    setPlayIcon(play, playingKey === 'all:' + r.id, label);
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'rec-open';
+    const line = document.createElement('span'),
       title = document.createElement('strong'),
+      dur = document.createElement('span'),
       info = document.createElement('small'),
-      status = document.createElement('p');
-    head.className = 'session-head';
-    const first = new Date(group[group.length - 1].at),
-      last = new Date(group[0].at);
-    const rec = recordingIndex.get(group[0].recording);
-    title.textContent = 'Разговор ' + hm(first) + '–' + hm(last) + ' · ' + (langs[group[0].from] || group[0].from) + ' → ' + (langs[group[0].to] || group[0].to);
-    info.textContent = group.length + ' ' + plural(group.length, 'фраза', 'фразы', 'фраз') + (rec ? ' · запись ' + minutes(rec.ms || 0) + ' · ' + megabytes(rec.bytes || 0) : ' · запись удалена');
-    status.className = 'message';
-    status.hidden = true;
-    head.append(title, info);
-    if (rec && recordingsApi) head.append(recordingTools(group[0].recording, status));
-    head.append(status);
-    box.append(head);
-    // Inside a talk the phrases read top to bottom, as they were said.
-    for (let i = group.length - 1; i >= 0; i--) box.append(journalEntryNode(group[i], false));
-    return box;
+      snippet = document.createElement('span');
+    line.className = 'line';
+    title.textContent = label;
+    dur.className = 'dur';
+    dur.textContent = minutes(r.ms || 0);
+    line.append(title, dur);
+    info.textContent = direction2(r.from, r.to || other(r.from)) + ' · ' + (entries.length ? phrasesLabel(entries.length) : 'без перевода');
+    snippet.className = 'snippet';
+    snippet.textContent = entries.length ? entries.map(e => e.translation).join(' ') : 'Нажмите, чтобы перевести запись';
+    open.append(line, info, snippet);
+    open.setAttribute('aria-label', label + ', ' + minutes(r.ms || 0) + ', ' + info.textContent + '. Открыть');
+    open.onclick = () => openRecordingView(r.id);
+    row.append(play, open);
+    return row;
   }
-  const plural = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
   function renderJournalBatch() {
     const list = $('journalList');
     let added = 0;
@@ -1481,115 +1582,457 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
         list.append(h);
         continue;
       }
-      if (block.group) {
-        list.append(journalSessionNode(block.group));
-        added += block.group.length;
-      } else {
-        list.append(journalEntryNode(block.entry, true));
-        added++;
-      }
+      list.append(journalEntryNode(block.entry));
+      added++;
     }
     $('journalMore').textContent = journalShown < journalBlocks.length ? 'Загружаю ещё…' : '';
   }
-  function renderRecordingsBox(data) {
-    const items = data.items || [];
-    $('recordingsBox').hidden = !recordingsApi || !items.length;
-    $('recordingsSummary').textContent = 'Голосовые записи: ' + items.length + ' · ' + megabytes(data.bytes || 0);
-    const list = $('recordingsList');
-    list.replaceChildren();
-    for (const r of items) {
-      const row = document.createElement('div');
-      row.className = 'recording-row';
-      const title = document.createElement('div'),
-        info = document.createElement('small'),
-        status = document.createElement('p');
-      const d = new Date(r.at);
-      title.textContent = dayLabel(d) + ', ' + hm(d) + ' · ' + (r.mode === 'live' ? 'разговор' : 'голосовая фраза');
-      info.textContent = minutes(r.ms || 0) + ' · ' + (langs[r.from] || r.from || '') + (r.to ? ' → ' + (langs[r.to] || r.to) : '') + ' · ' + megabytes(r.bytes || 0) + (r.phrases ? ' · фраз: ' + r.phrases : '');
-      status.className = 'message';
-      status.hidden = true;
-      const tools = recordingTools(r.id, status);
-      tools.append(toolButton('trash', 'Удалить', () => {
-        if (playingKey.includes(r.id)) recordingsApi.stop();
-        recordingsApi.remove(r.id);
-        renderJournal();
-      }));
-      row.append(title, info, tools, status);
-      list.append(row);
+  function renderRecordingList(items, entries, search) {
+    const byRecording = new Map();
+    for (const e of entries) {
+      if (!e.recording) continue;
+      if (!byRecording.has(e.recording)) byRecording.set(e.recording, []);
+      byRecording.get(e.recording).push(e);
     }
-  }
-  function renderJournal() {
-    const search = key($('journalFilter').value);
-    const data = refreshRecordingIndex();
-    renderRecordingsBox(data);
-    const entries = (device && device.journal ? device.journal.read() : []).filter(e => e && typeof e.source === 'string' && typeof e.translation === 'string' && (!search || key(e.source).includes(search) || key(e.translation).includes(search)));
-    // Day headers, talks (consecutive phrases of one recording) and single entries.
-    journalBlocks = [];
-    let day = '';
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i];
-      const label = dayLabel(new Date(e.at));
+    const list = $('recordingList');
+    list.replaceChildren();
+    let day = '',
+      shown = 0;
+    for (const r of items) {
+      const phrases = (byRecording.get(r.id) || []).sort((a, b) => (a.offsetMs || 0) - (b.offsetMs || 0));
+      if (search && !phrases.some(e => key(e.source).includes(search) || key(e.translation).includes(search))) continue;
+      const label = relativeDay(new Date(r.at));
       if (label !== day) {
         day = label;
-        journalBlocks.push({ day: label });
+        const h = document.createElement('h3');
+        h.className = 'journal-day';
+        h.textContent = label;
+        list.append(h);
       }
-      if (e.mode === 'live' && e.recording) {
-        const group = [e];
-        while (i + 1 < entries.length && entries[i + 1].recording === e.recording && entries[i + 1].mode === 'live') group.push(entries[++i]);
-        journalBlocks.push({ group });
-      } else journalBlocks.push({ entry: e });
+      list.append(recordingRow(r, phrases));
+      shown++;
     }
-    journalShown = 0;
-    $('journalList').replaceChildren();
-    renderJournalBatch();
-    if (!journalObserver && window.IntersectionObserver) {
-      journalObserver = new IntersectionObserver(items => {
-        if (items.some(item => item.isIntersecting) && !$('journal').hidden) renderJournalBatch();
-      }, { rootMargin: '600px' });
-      journalObserver.observe($('journalMore'));
-    } else if (!window.IntersectionObserver) {
-      while (journalShown < journalBlocks.length) renderJournalBatch();
+    return shown;
+  }
+  function renderJournal() {
+    if (openRecording) {
+      renderRecordingView();
+      return;
     }
-    $('journalEmpty').textContent = search ? 'Совпадений нет.' : device ? 'Журнал пока пуст. Здесь появится каждая переведённая фраза.' : 'Журнал доступен в приложении на Android.';
-    $('journalEmpty').hidden = entries.length > 0;
-    $('journalExport').disabled = !entries.length;
+    const search = key($('journalFilter').value);
+    const data = refreshRecordingIndex();
+    const items = data.items || [];
+    const all = journalEntries();
+    const recordingsTab = journalTab === 'recordings' && !!recordingsApi;
+    $('tabRecordings').setAttribute('aria-selected', String(recordingsTab));
+    $('tabPhrases').setAttribute('aria-selected', String(!recordingsTab));
+    $('recordingsCount').textContent = items.length ? String(items.length) : '';
+    $('recordingList').hidden = !recordingsTab;
+    $('journalList').hidden = recordingsTab;
+    $('journalMore').hidden = recordingsTab;
+    $('journalNote').textContent = 'Журнал и записи хранятся только на этом телефоне' + (items.length ? ', записи занимают ' + megabytes(data.bytes || 0) : '') + '.';
+    let count;
+    if (recordingsTab) {
+      count = renderRecordingList(items, all, search);
+      $('journalEmpty').textContent = search ? 'В записях такого нет. Посмотрите во «Всех фразах».' : 'Записей пока нет. Здесь появятся разговоры и голосовые фразы, их можно слушать и переводить заново.';
+    } else {
+      const entries = all.filter(e => !search || key(e.source).includes(search) || key(e.translation).includes(search));
+      journalBlocks = [];
+      let day = '';
+      for (const e of entries) {
+        const label = relativeDay(new Date(e.at));
+        if (label !== day) {
+          day = label;
+          journalBlocks.push({ day: label });
+        }
+        journalBlocks.push({ entry: e });
+      }
+      journalShown = 0;
+      $('journalList').replaceChildren();
+      renderJournalBatch();
+      if (!journalObserver && window.IntersectionObserver) {
+        journalObserver = new IntersectionObserver(seen => {
+          if (seen.some(item => item.isIntersecting) && !$('journal').hidden && journalTab === 'phrases') renderJournalBatch();
+        }, { rootMargin: '600px' });
+        journalObserver.observe($('journalMore'));
+      } else if (!window.IntersectionObserver) {
+        while (journalShown < journalBlocks.length) renderJournalBatch();
+      }
+      count = entries.length;
+      $('journalEmpty').textContent = search ? 'Совпадений нет.' : device ? 'Журнал пока пуст. Здесь появится каждая переведённая фраза.' : 'Журнал доступен в приложении на Android.';
+    }
+    $('journalEmpty').hidden = count > 0;
+    $('journalExport').disabled = !all.length;
+    $('journalClear').disabled = !all.length;
+    $('recordingsClear').disabled = !items.length;
+  }
+  function setJournalTab(tab) {
+    journalTab = tab;
+    renderJournal();
+  }
+  $('tabRecordings').onclick = () => setJournalTab('recordings');
+  $('tabPhrases').onclick = () => setJournalTab('phrases');
+  if (!recordingsApi) {
+    journalTab = 'phrases';
+    $('tabRecordings').hidden = true;
   }
   window.addEventListener('nikita-recordings', () => {
     if (!$('journal').hidden) renderJournal();
     showSavedTalk();
   });
-  let recordingsClearArmed = 0;
-  $('recordingsClear').onclick = () => {
-    if (Date.now() - recordingsClearArmed > 4000) {
-      recordingsClearArmed = Date.now();
-      $('recordingsClear').textContent = 'Нажмите ещё раз, чтобы удалить все записи';
-      return;
-    }
-    recordingsClearArmed = 0;
-    $('recordingsClear').textContent = 'Удалить все записи';
+  $('journalFilter').oninput = renderJournal;
+
+  // ---- Three-dot menus ----
+  let openMenu = null;
+  function closeMenu() {
+    if (!openMenu) return false;
+    openMenu.menu.hidden = true;
+    openMenu.button.setAttribute('aria-expanded', 'false');
+    openMenu = null;
+    return true;
+  }
+  function menu(buttonId, menuId, onOpen) {
+    const button = $(buttonId),
+      box = $(menuId);
+    button.onclick = event => {
+      event.stopPropagation();
+      const same = openMenu && openMenu.menu === box;
+      closeMenu();
+      if (same) return;
+      if (onOpen) onOpen();
+      box.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+      openMenu = { button, menu: box };
+      const first = box.querySelector('button:not(:disabled)');
+      if (first) first.focus();
+    };
+    box.addEventListener('click', event => {
+      if (event.target.closest('button')) setTimeout(closeMenu, 0);
+    });
+  }
+  document.addEventListener('click', event => {
+    if (openMenu && !openMenu.menu.contains(event.target)) closeMenu();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && closeMenu()) event.preventDefault();
+  });
+  menu('journalMenuButton', 'journalMenu');
+  function journalStatus(text) {
+    $('journalStatus').textContent = text;
+    $('journalStatus').hidden = !text;
+  }
+  // Destructive actions ask once more inside the same menu item.
+  function confirmTwice(button, question, action) {
+    const label = button.lastChild.textContent;
+    button.onclick = event => {
+      if (button.dataset.armed && Date.now() - Number(button.dataset.armed) < 5000) {
+        delete button.dataset.armed;
+        button.lastChild.textContent = label;
+        action();
+        return;
+      }
+      event.stopPropagation();
+      button.dataset.armed = String(Date.now());
+      button.lastChild.textContent = question;
+      setTimeout(() => {
+        if (!button.dataset.armed) return;
+        delete button.dataset.armed;
+        button.lastChild.textContent = label;
+      }, 5000);
+    };
+  }
+  $('journalExport').onclick = () => {
+    if (!device || !device.journal) return;
+    journalStatus(device.journal.exportFile());
+  };
+  confirmTwice($('journalClear'), 'Точно очистить? Нажмите ещё раз', () => {
+    if (!device || !device.journal) return;
+    device.journal.clear();
+    renderJournal();
+    journalStatus('Журнал очищен. Аудиозаписи остались.');
+  });
+  confirmTwice($('recordingsClear'), 'Точно удалить все? Нажмите ещё раз', () => {
     recordingsApi.stop();
     recordingsApi.removeAll();
     renderJournal();
-  };
-  $('journalFilter').oninput = renderJournal;
-  $('journalExport').onclick = () => {
-    if (!device || !device.journal) return;
-    $('journalStatus').textContent = device.journal.exportFile();
-    $('journalStatus').hidden = false;
-  };
-  let clearArmed = 0;
-  $('journalClear').onclick = () => {
-    if (!device || !device.journal) return;
-    if (Date.now() - clearArmed > 4000) {
-      clearArmed = Date.now();
-      $('journalStatus').textContent = 'Нажмите «Очистить журнал» ещё раз, чтобы удалить все записи. Аудиозаписи останутся, их можно удалить отдельно.';
-      $('journalStatus').hidden = false;
+    journalStatus('Все аудиозаписи удалены. Текст остался во «Всех фразах».');
+  });
+
+  // ---- One recording: player with a slider, its phrases or the whole text, share, download, translate again ----
+  let openRecording = '';
+  let recordingTextView = 'phrases';
+  let recPhrases = [];
+  let seeking = 0;
+  let followPhrase = true;
+  function openRecordingView(id, atMs) {
+    if (!recordingIndex.has(id)) refreshRecordingIndex();
+    if (!recordingIndex.has(id)) return;
+    closeMenu();
+    if (!openRecording && window.history && history.pushState) history.pushState({ recording: id }, '');
+    openRecording = id;
+    $('journalHome').hidden = true;
+    $('recordingView').hidden = false;
+    if (!(retranslating && retranslating.recording === id)) $('recStatus').hidden = true;
+    renderRecordingView();
+    window.scrollTo(0, 0);
+    renderJump();
+    if (typeof atMs === 'number') {
+      const node = [...$('recPhrases').children].find(n => Number(n.dataset.at) === atMs);
+      if (node) node.scrollIntoView({ block: 'center' });
+    }
+  }
+  function closeRecordingView(fromHistory) {
+    if (!openRecording) return false;
+    closeMenu();
+    openRecording = '';
+    $('recordingView').hidden = true;
+    $('journalHome').hidden = false;
+    if (!fromHistory && window.history && history.state && history.state.recording) history.back();
+    renderJournal();
+    renderJump();
+    return true;
+  }
+  window.addEventListener('popstate', () => closeRecordingView(true));
+  $('recordingBack').onclick = () => closeRecordingView(false);
+  function recordingDirection(r, entries) {
+    const first = entries[0];
+    const src = first ? first.from : r.from || 'sn';
+    return [src, first ? first.to : r.to || other(src)];
+  }
+  function renderRecordingView() {
+    const r = recordingIndex.get(openRecording);
+    if (!r) {
+      closeRecordingView(false);
       return;
     }
-    clearArmed = 0;
-    device.journal.clear();
-    $('journalStatus').textContent = 'Журнал очищен.';
-    renderJournal();
+    const entries = recordingEntries(openRecording);
+    recPhrases = entries;
+    const [src, dst] = recordingDirection(r, entries);
+    const d = new Date(r.at);
+    $('recTitle').textContent = recordingKind(r) + ', ' + (relativeDay(d) === dayLabel(d) ? dayLabel(d) : relativeDay(d).toLowerCase()) + ', ' + hm(d);
+    $('recMeta').textContent = direction2(src, dst) + ' · ' + minutes(r.ms || 0) + ' · ' + (entries.length ? phrasesLabel(entries.length) : 'без перевода') + ' · ' + megabytes(r.bytes || 0);
+    $('recRetranslateOther').lastChild.textContent = 'Говорили ' + inLang[dst] + ': перевести ' + fromLang[dst];
+    $('recRetranslate').lastChild.textContent = entries.length ? 'Перевести запись заново' : 'Перевести запись';
+    // Phrases
+    const list = $('recPhrases');
+    list.replaceChildren();
+    for (const e of entries) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'rec-phrase';
+      item.dataset.at = String(typeof e.offsetMs === 'number' ? e.offsetMs : 0);
+      const at = document.createElement('span'),
+        body = document.createElement('span'),
+        tdst = document.createElement('span'),
+        tsrc = document.createElement('span');
+      at.className = 'at';
+      at.textContent = minutes(e.offsetMs || 0);
+      tdst.className = 'dst';
+      tdst.textContent = e.translation;
+      tdst.lang = e.to;
+      tsrc.className = 'src';
+      tsrc.textContent = e.source;
+      tsrc.lang = e.from;
+      tdst.style.display = tsrc.style.display = 'block';
+      body.append(tdst, tsrc);
+      item.append(at, body);
+      item.setAttribute('aria-label', minutes(e.offsetMs || 0) + '. ' + e.translation + '. Слушать с этого места');
+      item.onclick = () => {
+        speechStop();
+        followPhrase = true;
+        recordingsApi.play(openRecording, 'all:' + openRecording, e.offsetMs || 0, 0);
+      };
+      list.append(item);
+    }
+    // Whole text, in paragraphs at long pauses or every few sentences; a paragraph plays from its start.
+    const paragraphs = [];
+    let prevEnd = -1;
+    for (const e of entries) {
+      const start = e.offsetMs || 0;
+      const last = paragraphs[paragraphs.length - 1];
+      if (!last || last.text.length > 320 || prevEnd >= 0 && start - prevEnd > 2500) paragraphs.push({ at: start, text: e.translation });
+      else last.text += ' ' + e.translation;
+      prevEnd = start + (e.lengthMs || 0);
+    }
+    $('recTextDst').replaceChildren(...paragraphs.map(part => {
+      const node = document.createElement('p');
+      node.textContent = part.text;
+      node.onclick = () => {
+        speechStop();
+        recordingsApi.play(openRecording, 'all:' + openRecording, part.at, 0);
+      };
+      return node;
+    }));
+    $('recTextDst').lang = dst;
+    $('recTextSrc').textContent = entries.map(e => e.source).join(' ');
+    $('recTextSrc').lang = src;
+    $('recOriginalTitle').textContent = 'Оригинал ' + (src === 'sn' ? 'на шона' : 'на русском');
+    const has = entries.length > 0;
+    $('recViews').hidden = !has;
+    $('viewPhrases').setAttribute('aria-selected', String(recordingTextView === 'phrases'));
+    $('viewText').setAttribute('aria-selected', String(recordingTextView === 'text'));
+    $('recPhrases').hidden = !has || recordingTextView !== 'phrases';
+    $('recText').hidden = !has || recordingTextView !== 'text';
+    $('recEmpty').hidden = has || !!(retranslating && retranslating.recording === openRecording);
+    $('recEmpty').firstChild.textContent = 'У этой записи пока нет перевода.';
+    $('recTranslateNow').textContent = 'Перевести ' + fromLang[src] + ' на ' + (dst === 'ru' ? 'русский' : 'шона');
+    renderPlayer();
+  }
+  function renderPlayer() {
+    if (!openRecording) return;
+    const r = recordingIndex.get(openRecording);
+    const mine = playback.id === openRecording && playback.state !== 'stopped';
+    const duration = mine && playback.duration > 0 ? playback.duration : r && r.ms || 0;
+    const pos = mine ? Math.min(playback.ms || 0, duration) : Number($('seek').dataset.rest || 0);
+    const seek = $('seek');
+    seek.max = String(Math.max(1, duration));
+    if (Date.now() - seeking > 600) seek.value = String(pos);
+    seek.style.setProperty('--fill', (duration ? Math.round(Number(seek.value) / duration * 100) : 0) + '%');
+    $('posTime').textContent = minutes(Number(seek.value));
+    $('durTime').textContent = minutes(duration);
+    const playing = mine && playback.state === 'playing';
+    const button = $('playPause');
+    button.innerHTML = icon(playing ? 'pause' : 'play');
+    button.setAttribute('aria-label', playing ? 'Пауза' : 'Слушать запись');
+    button.setAttribute('aria-pressed', String(playing));
+    // The phrase being heard is highlighted; the list follows it unless the user scrolled away.
+    let now = -1;
+    if (mine) recPhrases.forEach((e, i) => {
+      if ((e.offsetMs || 0) <= pos + 150) now = i;
+    });
+    const nodes = $('recPhrases').children;
+    for (let i = 0; i < nodes.length; i++) {
+      const on = i === now;
+      if (on && nodes[i].dataset.now !== 'true' && playing && followPhrase && recordingTextView === 'phrases') {
+        const box = nodes[i].getBoundingClientRect();
+        const top = $('player').getBoundingClientRect().bottom;
+        if (box.top < top || box.bottom > window.innerHeight - 80) nodes[i].scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+      nodes[i].dataset.now = String(on);
+    }
+  }
+  $('playPause').onclick = () => {
+    const id = openRecording;
+    if (playback.id === id && playback.state === 'playing') recordingsApi.pause();
+    else if (playback.id === id && playback.state === 'paused') recordingsApi.resume();
+    else {
+      speechStop();
+      followPhrase = true;
+      const r = recordingIndex.get(id);
+      const at = Number($('seek').value) || 0;
+      recordingsApi.play(id, 'all:' + id, r && at >= (r.ms || 0) - 300 ? 0 : at, 0);
+    }
+  };
+  function seekTo(ms) {
+    const id = openRecording;
+    const r = recordingIndex.get(id);
+    const max = playback.id === id && playback.duration > 0 ? playback.duration : r && r.ms || 0;
+    const target = Math.max(0, Math.min(ms, Math.max(0, max - 200)));
+    seeking = Date.now();
+    $('seek').value = String(target);
+    $('seek').dataset.rest = String(target);
+    if (playback.id === id && playback.state !== 'stopped') recordingsApi.seek(id, target);
+    renderPlayer();
+  }
+  $('seek').oninput = () => {
+    seeking = Date.now();
+    $('posTime').textContent = minutes(Number($('seek').value));
+    $('seek').style.setProperty('--fill', Math.round(Number($('seek').value) / Number($('seek').max) * 100) + '%');
+  };
+  $('seek').onchange = () => seekTo(Number($('seek').value));
+  const currentMs = () => playback.id === openRecording && playback.state !== 'stopped' ? playback.ms || 0 : Number($('seek').value) || 0;
+  $('back10').onclick = () => seekTo(currentMs() - 10000);
+  $('fwd10').onclick = () => seekTo(currentMs() + 10000);
+  // Scrolling the text by hand stops it from following playback until a phrase or play is pressed.
+  window.addEventListener('touchmove', () => {
+    if (openRecording) followPhrase = false;
+  }, { passive: true });
+  $('viewPhrases').onclick = () => {
+    recordingTextView = 'phrases';
+    renderRecordingView();
+  };
+  $('viewText').onclick = () => {
+    recordingTextView = 'text';
+    renderRecordingView();
+  };
+  $('recCopy').onclick = () => copyText(recPhrases.map(e => e.translation).join(' ')).then(() => showRecStatus('Перевод скопирован.', false), () => showRecStatus('Не удалось скопировать.', false));
+  $('recCopyAll').onclick = () => copyText(talkText(openRecording)).then(() => showRecStatus('Перевод с оригиналом скопирован.', false), () => showRecStatus('Не удалось скопировать.', false));
+  $('recShare').onclick = () => recordingsApi.share(openRecording, talkText(openRecording));
+  $('recDownload').onclick = () => showRecStatus(recordingsApi.download(openRecording, talkText(openRecording)), false);
+  menu('recMenuButton', 'recMenu');
+  function showRecStatus(text, stoppable) {
+    $('recStatus').firstChild.textContent = text;
+    $('recStop').hidden = !stoppable;
+    $('recStatus').hidden = !text;
+  }
+  $('recStop').onclick = () => {
+    if (retranslating) retranslating.controller.abort();
+  };
+  confirmTwice($('recDelete'), 'Точно удалить запись? Нажмите ещё раз', () => {
+    const id = openRecording;
+    if (playback.id === id) recordingsApi.stop();
+    recordingsApi.remove(id);
+    closeRecordingView(false);
+    journalStatus('Запись удалена. Её текст остался во «Всех фразах».');
+  });
+  // Translating a saved recording again from its audio, so nothing the live pass missed is lost.
+  // With fromLang the recording gets the other direction first: it was made with the wrong one.
+  let retranslating = null;
+  function retranslateRecording(recording, spoken) {
+    if (retranslating) {
+      showRecStatus('Подождите: уже перевожу другую запись.', false);
+      return;
+    }
+    if (liveJob) {
+      showRecStatus('Сначала остановите перевод разговора.', false);
+      return;
+    }
+    speechStop();
+    const controller = new AbortController();
+    const job = { recording, controller };
+    retranslating = job;
+    let added = 0;
+    showRecStatus('Готовлю запись…', true);
+    $('recEmpty').hidden = true;
+    const promise = device.retranslate(recording, (type, e) => {
+      if (type === 're-progress' && openRecording === recording) {
+        showRecStatus('Перевожу: ' + minutes(e.ms) + (e.total ? ' из ' + minutes(e.total) : '') + ' · ' + phrasesLabel(e.phrases), true);
+      } else if (type === 're-phrase') added++;
+    }, controller.signal, spoken);
+    if (!promise) {
+      retranslating = null;
+      showRecStatus('Эта версия приложения не умеет переводить запись заново.', false);
+      return;
+    }
+    promise.then(value => {
+      let phrases = added;
+      try {
+        phrases = JSON.parse(value).phrases;
+      } catch (_unused) {}
+      return phrases ? 'Готово: ' + phrasesLabel(phrases) + '.' : 'Речь в записи не разобрана.';
+    }, error => error.name === 'AbortError' ? 'Остановлено. Прежний перевод сохранён.' : error.message).then(text => {
+      if (retranslating === job) retranslating = null;
+      refreshRecordingIndex();
+      if (!$('journal').hidden) renderJournal();
+      if (openRecording === recording) showRecStatus(text, false);else message(text);
+    });
+  }
+  $('recRetranslate').onclick = () => retranslateRecording(openRecording, '');
+  $('recTranslateNow').onclick = () => retranslateRecording(openRecording, '');
+  $('recRetranslateOther').onclick = () => {
+    const r = recordingIndex.get(openRecording);
+    const [, dst] = recordingDirection(r, recPhrases);
+    retranslateRecording(openRecording, dst);
+  };
+  // Android Back closes a menu, then an open recording, then the settings dialog.
+  window.nikitaBack = () => {
+    if (closeMenu()) return true;
+    if ($('dialog').open) {
+      $('dialog').close();
+      return true;
+    }
+    if (!$('journal').hidden && openRecording) return closeRecordingView(false);
+    return false;
   };
 
   // ---- Floating button: back to the newest phrase in a talk, back to the top in the journal ----
@@ -1599,11 +2042,12 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     const jump = $('jump');
     if (!$('translator').hidden && !$('livePanel').hidden) {
       if (pageEnd()) unseen = 0;
-      jump.hidden = pageEnd() || !$('liveFeed').childElementCount;
+      // Only inside the talk: above it the button would cover the translator.
+      jump.hidden = pageEnd() || !$('liveFeed').childElementCount || $('livePanel').getBoundingClientRect().top > window.innerHeight * 0.6;
       jump.textContent = unseen ? '↓ Новые фразы: ' + unseen : '↓ К последней фразе';
-    } else if (!$('journal').hidden) {
+    } else if (!$('journal').hidden && !openRecording) {
       jump.hidden = window.scrollY < window.innerHeight * 1.5;
-      jump.textContent = '↑ К новым записям';
+      jump.textContent = '↑ К началу';
     } else jump.hidden = true;
   }
   $('jump').onclick = () => {
@@ -1688,11 +2132,24 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     live.savedFor = id;
     const box = $('liveSaved');
     const title = document.createElement('div'),
-      status = document.createElement('p');
-    title.textContent = 'Запись разговора сохранена (' + minutes(rec.ms || 0) + ', ' + megabytes(rec.bytes || 0) + '). Она есть в журнале.';
-    status.className = 'message';
-    status.hidden = true;
-    box.replaceChildren(title, recordingTools(id, status, true), status);
+      tools = document.createElement('div');
+    title.textContent = 'Запись разговора сохранена · ' + minutes(rec.ms || 0) + '. В журнале её можно прослушать с ползунком, прочитать одним текстом и перевести заново.';
+    tools.className = 'rec-tools';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'play';
+    open.innerHTML = icon('history') + '<span>Открыть запись</span>';
+    open.onclick = () => {
+      changeView('journal');
+      openRecordingView(id);
+    };
+    const share = document.createElement('button');
+    share.type = 'button';
+    share.className = 'play';
+    share.innerHTML = icon('share') + '<span>Отправить</span>';
+    share.onclick = () => recordingsApi.share(id, talkText(id));
+    tools.append(open, share);
+    box.replaceChildren(title, tools);
     box.hidden = false;
     // The end of the talk and its recording stay in view after stopping.
     if (!$('translator').hidden) window.scrollTo(0, document.documentElement.scrollHeight);
@@ -1700,12 +2157,42 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   }
   function liveUi(active) {
     $('live').setAttribute('aria-pressed', String(active));
-    $('liveLabel').textContent = active ? 'Остановить перевод' : 'Начать непрерывный перевод';
+    $('liveLabel').textContent = active ? 'Остановить перевод' : 'Начать перевод разговора';
+    renderLiveDirection();
     $('liveHint').hidden = active;
+    if (!active) $('liveLang').hidden = true;
     $('liveHead').hidden = !active;
     $('translator').classList.toggle('live-active', active);
     controls();
   }
+  // The direction is on the button itself, so a talk is not started with the wrong one by accident.
+  function renderLiveDirection() {
+    const src = liveJob && live.from ? live.from : from,
+      dst = liveJob && live.to ? live.to : dest();
+    $('liveDir').textContent = (src === 'sn' ? 'Речь на шона' : 'Речь по-русски') + ' → ' + (dst === 'ru' ? 'русский' : 'шона');
+    $('live').setAttribute('aria-label', $('liveLabel').textContent + '. ' + $('liveDir').textContent);
+  }
+  $('liveSwap').onclick = () => setDirection(dest());
+  // Whisper tiny checks the first phrases; two that sound like the other language bring a one-tap switch.
+  function showLiveLang(heard) {
+    $('liveLang').firstChild.textContent = 'Похоже, говорят ' + inLang[heard] + ', а выбрано «' + direction2(live.from, live.to) + '». Перевод будет неправильным.';
+    $('liveLangSwitch').textContent = 'Переключить: ' + direction2(heard, other(heard));
+    $('liveLangSwitch').dataset.heard = heard;
+    $('liveLang').hidden = false;
+  }
+  $('liveLangKeep').onclick = () => {
+    live.langDismissed = true;
+    $('liveLang').hidden = true;
+  };
+  $('liveLangSwitch').onclick = () => {
+    if (!liveJob) return;
+    live.restart = $('liveLangSwitch').dataset.heard;
+    $('liveLang').hidden = true;
+    liveJob.stop();
+    live.stopping = true;
+    liveStatusUi();
+    $('live').disabled = true;
+  };
   let liveCount = 0;
   $('live').onclick = () => {
     if (liveJob) {
@@ -1742,8 +2229,13 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       recording: '',
       savedFor: '',
       from: src,
-      to: dst
+      to: dst,
+      langRight: 0,
+      langWrong: 0,
+      langDismissed: false,
+      restart: ''
     });
+    $('liveLang').hidden = true;
     phraseCards.clear();
     hideDraft();
     $('liveSaved').hidden = true;
@@ -1777,6 +2269,12 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
         live.chunk = Number(value) || 0;
       } else if (type === 'live-recording') {
         live.recording = value;
+      } else if (type === 'live-lang') {
+        const e = parse(value);
+        if (!e) return;
+        if (e.mismatch) live.langWrong++;else live.langRight++;
+        if (live.langWrong >= 2 && live.langWrong > live.langRight && !live.langDismissed && !live.stopping) showLiveLang(e.heard);
+        if (!e.mismatch && live.langRight > live.langWrong) $('liveLang').hidden = true;
       } else if (type === 'live-phrase') {
         const e = parse(value);
         if (!e) return;
@@ -1830,7 +2328,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
           parts.tech.hidden = !$('showTimings').checked;
           parts.tech.textContent = 'распознавание ' + seconds(e.asrMs) + ' · перевод ' + seconds(e.mtMs) + (e.loadMs >= 300 ? ' · загрузка моделей ' + seconds(e.loadMs) : '') + (e.variant ? ' · ' + e.variant : '');
           if (recordingsApi && e.recording && !parts.meta.querySelector('.play')) {
-            parts.meta.append(playButton(e.recording, 'phrase:' + e.recording + ':' + e.at, e.offsetMs, e.offsetMs + e.lengthMs + 400, 'Слушать'));
+            parts.meta.append(playButton(e.recording, 'phrase:' + e.recording + ':' + e.at, e.offsetMs, e.offsetMs + e.lengthMs + 400, 'фраза', true));
           }
         });
         $('input').value = e.source;
@@ -1863,7 +2361,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
         if (card.dataset.state === 'done') return;
         card.dataset.state = 'done';
         card.classList.add('error');
-        card._parts.dst.textContent = 'Не успел перевести эту фразу. Нажмите «Перевести запись заново» ниже.';
+        card._parts.dst.textContent = 'Не успел перевести эту фразу. Откройте запись ниже и переведите её заново.';
       });
       const duration = minutes(Date.now() - live.started);
       Object.assign(live, {
@@ -1876,6 +2374,19 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       liveStatusUi();
       message(liveCount ? 'Остановлено. Разговор ' + duration + ', фраз: ' + liveCount + '. Всё сохранено в журнале.' : 'Остановлено.');
       liveUi(false);
+      const restart = live.restart;
+      live.restart = '';
+      if (restart && restart !== from) {
+        // Wrong direction: the talk goes on in the right one at once; its start stays in the journal.
+        const note = document.createElement('div');
+        note.className = 'live-note';
+        note.textContent = 'Направление исправлено. Начало разговора записано с прежним направлением: его можно перевести заново в журнале (запись → ⋯ → «Говорили ' + inLang[restart] + '»).';
+        $('liveFeed').append(note);
+        setDirection(restart);
+        message();
+        $('live').click();
+        return;
+      }
       window.scrollTo(0, document.documentElement.scrollHeight);
       showSavedTalk();
       renderJump();
@@ -2056,6 +2567,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     getLang: () => from,
     onState: s => {
       if (s === 'requesting') {
+        hideLangHint();
         voiceDraft = false;
         invalidate();
         speechStop();
@@ -2078,6 +2590,53 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       if (cap.asr && !(options !== null && options !== void 0 && options.transcribed)) transcribe(b);
     }
   });
+  // Whisper tiny heard the other language in a voice phrase: offer to swap and recognize the same audio again.
+  let voiceLang = null;
+  function hideLangHint() {
+    voiceLang = null;
+    $('langHint').hidden = true;
+  }
+  window.addEventListener('nikita-voice-lang', ({
+    detail
+  }) => {
+    if (!detail || !detail.mismatch || detail.heard === from) return;
+    voiceLang = detail;
+    $('langHint').firstChild.textContent = 'Похоже, вы говорили ' + inLang[detail.heard] + ', а выбрано «' + direction2(from, dest()) + '». Можно поменять языки и распознать эту же запись заново.';
+    $('langHintFix').textContent = 'Поменять и распознать';
+    $('langHint').hidden = false;
+  });
+  $('langHintKeep').onclick = hideLangHint;
+  $('langHintFix').onclick = () => {
+    const heard = voiceLang && voiceLang.heard,
+      recording = voiceRecording;
+    hideLangHint();
+    if (!heard) return;
+    voice.cancel();
+    setDirection(heard);
+    if (!recording || !device || typeof device.retranscribe !== 'function') {
+      message('Языки поменяны. Запишите фразу ещё раз.');
+      return;
+    }
+    voiceRecording = recording;
+    $('input').value = '';
+    setResult('');
+    const id = epoch;
+    pending = true;
+    controls();
+    message('Распознаю запись заново: ' + direction2(from, dest()) + '…');
+    device.retranscribe(recording, heard).then(text => {
+      if (id !== epoch) return;
+      pending = false;
+      message();
+      voiceRecording = recording;
+      fillTranscript(text);
+    }, error => {
+      if (id !== epoch) return;
+      pending = false;
+      controls();
+      message(error.message);
+    });
+  };
   $('discard').onclick = () => {
     invalidate();
     dropClip();
