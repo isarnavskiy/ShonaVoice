@@ -45,6 +45,9 @@ internal class DeviceBridge(private val activity: MainActivity) {
         activity.runOnUiThread { activity.live(id, from, to) }
     @JavascriptInterface fun journalAdd(from: String, to: String, source: String, translation: String, mode: String) =
         activity.journal.add(System.currentTimeMillis(), from, to, source, translation, mode)
+    @JavascriptInterface fun journalAddVariant(from: String, to: String, source: String, translation: String, mode: String,
+                                               variant: String) =
+        activity.journal.add(System.currentTimeMillis(), from, to, source, translation, mode, variant)
     @JavascriptInterface fun journalRead(): String = activity.journal.read().toString()
     @JavascriptInterface fun journalClear() = activity.journal.clear()
     @JavascriptInterface fun journalExport(): String = activity.exportJournal()
@@ -52,6 +55,13 @@ internal class DeviceBridge(private val activity: MainActivity) {
     @JavascriptInterface fun setFastTranslation(enabled: Boolean) { MainActivity.fastTranslation = enabled }
     @JavascriptInterface fun prepare(from: String, to: String, voiceId: String) =
         activity.runOnUiThread { activity.prepare(from, to, voiceId) }
+    // Route and voice choices, model downloads and comparing the two routes.
+    @JavascriptInterface fun setVariants(json: String) = runCatching { Variants.update(JSONObject(json)) }.isSuccess
+    @JavascriptInterface fun variants(): String = activity.variantsJson()
+    @JavascriptInterface fun downloadAction(action: String, packId: String) =
+        activity.runOnUiThread { activity.downloadAction(action, packId) }
+    @JavascriptInterface fun compare(id: Int, text: String, from: String, to: String) =
+        activity.runOnUiThread { activity.compare(id, text, from, to) }
 }
 
 class MainActivity : Activity() {
@@ -85,6 +95,11 @@ class MainActivity : Activity() {
     private var permissionOp: Operation? = null
     private var nextPreparation: Triple<String, String, String>? = null
     internal val journal by lazy { TranslationJournal(File(filesDir, "journal.jsonl")) }
+    /** NLLB 1.3B, GigaAM and the Piper voices, downloaded on first launch (see BootstrapActivity). */
+    private val downloads: ModelDownloads? by lazy { ModelDownloads.get(applicationContext) }
+    private val downloadListener: () -> Unit = {
+        runOnUiThread { if (!isDestroyed) screen.send(0, "downloads", variantsJson()) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,6 +113,7 @@ class MainActivity : Activity() {
         ModelCache.memoryLow = { ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }.lowMemory }
         screen = ConversationScreen(this, DeviceBridge(this))
         setContentView(screen)
+        downloads?.listen(downloadListener)
     }
 
     override fun onStart() {
@@ -119,10 +135,12 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             ModelCache.clear()
+            worker.execute { SherpaModels.clear() }
         }
     }
 
     override fun onDestroy() {
+        downloads?.unlisten(downloadListener)
         screen.removeJavascriptInterface("NikitaPlatform")
         (screen.parent as? android.view.ViewGroup)?.removeView(screen)
         screen.destroy()
@@ -134,12 +152,14 @@ class MainActivity : Activity() {
     internal fun statusJson(): String {
         val dir = root()
         val problem = issue(dir)
-        val voices = if (problem == null) ShonaVoice.available(dir) else emptyList()
+        val voice = problem == null && ShonaVoice.available(dir)
         val options = JSONArray()
-        for (voice in voices) options.put(JSONObject().put("id", voice.id).put("name", voice.label))
+        if (voice) options.put(JSONObject().put("id", ShonaVoice.ID).put("name", ShonaVoice.LABEL))
+        val missing = downloads?.missing()?.map { it.title } ?: listOf("модели для скачивания")
         return JSONObject().put("translation", problem == null).put("asr", problem == null)
-            .put("shonaTts", voices.isNotEmpty()).put("shonaVoices", options)
-            .put("defaultShonaVoice", voices.firstOrNull()?.id ?: "").put("issue", problem ?: "").toString()
+            .put("shonaTts", voice).put("shonaVoices", options)
+            .put("defaultShonaVoice", if (voice) ShonaVoice.ID else "")
+            .put("missing", JSONArray(missing)).put("issue", problem ?: "").toString()
     }
     private fun models(): File {
         val path = root()
@@ -255,9 +275,9 @@ class MainActivity : Activity() {
                 if (issue(path) != null) return@execute
                 val steps = listOf<() -> Boolean>(
                     // The translator first: a recording hides the recognizer's load, nothing hides the translator's.
-                    { Nllb(path).warm(src, dst, beam = !fastTranslation) },
-                    { MmsAsr(path).warm(src) },
-                    { SpeechOutput.warm(path, dst, voiceId) }
+                    { translator().warm(src, dst, beam = !fastTranslation) },
+                    { warmRecognizer(path, src) },
+                    { warmVoice(path, dst) }
                 )
                 for (step in steps) {
                     if (waiting.get() > 0 || !foreground) break
@@ -279,11 +299,115 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---- Standard models: NLLB 1.3B, GigaAM and Piper are downloaded, EveryVoice and MMS (Shona) are built in ----
+
+    /** A downloaded pack's folder, or an error that tells the user how to finish the download. */
+    private fun pack(id: String): File {
+        val store = downloads ?: error("Хранилище моделей недоступно.")
+        val pack = store.pack(id) ?: error("Неизвестная модель $id.")
+        check(store.isReady(id)) {
+            if (store.busy()) "${pack.title} ещё скачивается. Подождите окончания загрузки в настройках."
+            else "${pack.title} не скачана. Откройте настройки и нажмите «Скачать модели»."
+        }
+        return store.directory(id)
+    }
+
+    private fun translator() = Nllb(pack(Variants.TRANSLATOR))
+
+    private fun gigaAm(): File = File(pack(Variants.RUSSIAN_ASR), "model.onnx")
+
+    private fun recognizerLabel(lang: String) = if (lang == "rus") "GigaAM" else "MMS"
+
+    private fun recognize(path: File, lang: String, recording: () -> FloatArray): String {
+        if (lang != "rus") return MmsAsr(path).transcribe(lang, recording)
+        val giga = gigaAm()
+        // Load the recognizer while the microphone is still collecting, like MMS does.
+        SherpaModels.warmGigaAm(giga)
+        return SherpaModels.transcribeGigaAm(giga, recording())
+    }
+
+    private fun warmRecognizer(path: File, lang: String): Boolean =
+        if (lang == "rus") SherpaModels.warmGigaAm(gigaAm()) else MmsAsr(path).warm(lang)
+
+    private fun piperModel(voice: String): File = File(pack(voice), "model.onnx")
+
+    private fun espeakData(): File = checkNotNull(downloads).file("espeak-ng-data")
+
+    private fun warmVoice(path: File, lang: String): Boolean =
+        if (lang == "rus") SherpaModels.warmPiper(piperModel(Variants.russianVoice), espeakData())
+        else SpeechOutput.warm(path)
+
+    /** Settings: Russian voices and the download state of the standard models. */
+    internal fun variantsJson(): String {
+        val store = downloads
+        val voices = JSONArray()
+        if (store != null) for (pack in store.packs()) {
+            if (pack.kind != Variants.RUSSIAN_VOICE_KIND) continue
+            voices.put(JSONObject().put("id", pack.id).put("name", pack.title).put("ready", store.isReady(pack.id)))
+        }
+        return JSONObject().put("defaultRuVoice", Variants.DEFAULT_RUSSIAN_VOICE)
+            .put("translator", Variants.TRANSLATOR_LABEL)
+            .put("downloads", store?.statusJson() ?: JSONObject().put("packs", JSONArray()))
+            .put("ruVoices", voices).toString()
+    }
+
+    internal fun downloadAction(action: String, packId: String) {
+        val store = downloads ?: return
+        when (action) {
+            "download-all" -> store.downloadAll()
+            "download" -> store.download(packId)
+            "cancel" -> store.cancel(packId)
+        }
+    }
+
+    /** Translate one text directly and via English, reporting each result as it is ready. */
+    internal fun compare(id: Int, text: String, from: String, to: String) {
+        val op = newOperation(id) ?: return
+        work(op, "compare") {
+            require(text.codePointCount(0, text.length) <= 2000 && text.isNotBlank()) { "Введите от 1 до 2000 символов." }
+            val src = language(from)
+            val dst = language(to)
+            models()
+            val results = JSONArray()
+            val translator = translator()
+            run {
+                for (via in listOf(false, true)) {
+                    if (op.cancelled) throw InterruptedException()
+                    ModelCache.takeLoadMillis()
+                    val started = SystemClock.elapsedRealtime()
+                    val item = JSONObject().put("modelId", Variants.TRANSLATOR).put("model", Variants.TRANSLATOR_LABEL)
+                        .put("viaEnglish", via).put("route", Variants.routeLabel(src, dst, via))
+                    try {
+                        item.put("text", translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via))
+                    } catch (e: InterruptedException) {
+                        throw e
+                    } catch (e: Exception) {
+                        item.put("error", e.localizedMessage?.lineSequence()?.firstOrNull()?.take(200) ?: "Ошибка перевода.")
+                    } catch (e: OutOfMemoryError) {
+                        ModelCache.clear()
+                        item.put("error", "Недостаточно памяти для этой модели.")
+                    }
+                    item.put("ms", SystemClock.elapsedRealtime() - started).put("loadMs", ModelCache.takeLoadMillis())
+                    results.put(item)
+                    runOnUiThread { if (active === op) screen.send(op.id, "variant-result", item.toString()) }
+                }
+            }
+            results.toString()
+        }
+    }
+
     internal fun translate(id: Int, text: String, from: String, to: String) {
         val op = newOperation(id) ?: return
         work(op, "translation") {
             require(text.codePointCount(0, text.length) <= 2000 && text.isNotBlank()) { "Введите от 1 до 2000 символов." }
-            Nllb(models()).translate(text, language(from), language(to), beam = !fastTranslation)
+            val src = language(from)
+            val dst = language(to)
+            models()
+            val translator = translator()
+            val via = Variants.viaEnglish(src, dst)
+            val label = Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via)
+            runOnUiThread { if (active === op) screen.send(op.id, "variant", label) }
+            translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via)
         }
     }
 
@@ -291,11 +415,24 @@ class MainActivity : Activity() {
         val op = newOperation(id) ?: return
         val path = root()
         if (path == null) { end(op, "Хранилище приложения недоступно."); return }
+        if (lang == "ru") {
+            // Russian is spoken by Piper; [voiceId] previews another Piper voice from the settings.
+            val voice = voiceId.takeIf { it.startsWith("piper-ru-") } ?: Variants.russianVoice
+            val alive = {
+                if (op.cancelled || active !== op) throw java.util.concurrent.CancellationException("Озвучивание остановлено.")
+            }
+            work(op, "tts") {
+                require(text.isNotBlank() && text.length <= 12000) { "Не удалось озвучить текст такой длины." }
+                SherpaModels.speakPiper(text, piperModel(voice), espeakData(), alive)
+                ""
+            }
+            return
+        }
         val engine = SpeechOutput(applicationContext, path)
         op.audio = engine
         work(op, "tts") {
             require(text.isNotBlank() && text.length <= 12000) { "Не удалось озвучить текст такой длины." }
-            engine.speak(text, language(lang), voiceId)
+            engine.speak(text, language(lang))
             ""
         }
     }
@@ -338,7 +475,7 @@ class MainActivity : Activity() {
             // Load the language model while the microphone is collecting this turn.
             // Consume the complete recording only after manual release or the time limit.
             work(op, "record_and_asr") {
-                MmsAsr(models()).transcribe(op.inputLanguage!!) {
+                recognize(models(), op.inputLanguage!!) {
                     val pcm = op.finishedRecording.get().invoke()
                     // Report recognition time without the time spent speaking.
                     op.measuredFrom = SystemClock.elapsedRealtime()
@@ -431,8 +568,8 @@ class MainActivity : Activity() {
         // Load the models while the first chunk is being spoken.
         worker.execute {
             runCatching {
-                if (!op.cancelled) Nllb(path).warm(src, dst, beam = !fastTranslation)
-                if (!op.cancelled) MmsAsr(path).warm(src)
+                if (!op.cancelled) translator().warm(src, dst, beam = !fastTranslation)
+                if (!op.cancelled) warmRecognizer(path, src)
             }
         }
     }
@@ -475,7 +612,7 @@ class MainActivity : Activity() {
                 val texts = phrases(audio.size, scaled, 16_000).mapNotNull { range ->
                     if (op.cancelled) return@execute
                     val piece = audio.copyOfRange(range.first, range.last + 1)
-                    val raw = MmsAsr(path).transcribe(src) { piece }.trim()
+                    val raw = recognize(path, src) { piece }.trim()
                     // Noise, breathing and echo produce short letter salad; it is not worth translating.
                     if (raw.isEmpty() || !SpeechFilter.plausible(raw, src, piece.size / 16_000.0)) null
                     else if (src == "rus") SpeechFilter.fixRussian(raw) else raw
@@ -485,18 +622,21 @@ class MainActivity : Activity() {
                 // The recognizer gives no punctuation. Each phrase ends at a pause, so it becomes a sentence:
                 // run-on input makes the translator merge or skip whole phrases.
                 val sentences = texts.map(::sentence)
-                val translator = Nllb(path)
+                val via = Variants.viaEnglish(src, dst)
+                val variant = Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via) + " · " + recognizerLabel(src)
+                val translator = translator()
                 val parts = mutableListOf<String>()
                 for (sentence in sentences) {
                     if (op.cancelled) return@execute
-                    parts.add(translator.translate(sentence, src, dst, beam = !fastTranslation).trim())
+                    parts.add(translator.translate(sentence, src, dst, beam = !fastTranslation, viaEnglish = via).trim())
                 }
                 val translation = parts.joinToString(" ")
                 val text = sentences.joinToString(" ")
                 val done = SystemClock.elapsedRealtime()
                 val at = System.currentTimeMillis()
-                journal.add(at, code(src), code(dst), text, translation, "live")
+                journal.add(at, code(src), code(dst), text, translation, "live", variant)
                 val event = JSONObject().put("source", text).put("translation", translation).put("at", at)
+                    .put("variant", variant)
                     .put("seconds", seconds).put("asrMs", recognized - started)
                     .put("mtMs", done - recognized).put("loadMs", ModelCache.takeLoadMillis())
                 runOnUiThread { if (active === op) screen.send(op.id, "live", event.toString()) }

@@ -1,0 +1,233 @@
+name: Test models
+
+# Prepares the optional models that the test build can download for comparison and publishes
+# them on the "test-models" pre-release, with catalog.json describing every pack:
+#   - NLLB-200 distilled 1.3B, INT8, in the app's translator layout (exported here from Meta's weights)
+#   - Russian Piper voices (sherpa-onnx packaging) and their shared espeak-ng data
+#   - GigaAM Russian speech recognition (sherpa-onnx packaging)
+# Each job skips its work when its packs are already published, unless "force" is set.
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Rebuild packs that are already published'
+        type: boolean
+        default: false
+  push:
+    branches: [claude/project-thread-s7hxv5]
+    paths:
+      - 'tools/variants/**'
+      - '.github/workflows/test-models.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: test-models
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  RELEASE: test-models
+  SHERPA_VERSION: v1.12.29
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the test-models pre-release if missing
+        run: |
+          gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
+            gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+              --title "Модели для сравнения (тестовая сборка)" \
+              --notes "Дополнительные модели, которые тестовая сборка Shona Voice скачивает по кнопке в настройках. Описание пакетов: catalog.json."
+
+  nllb:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check whether the pack is already published
+        id: skip
+        run: |
+          if [ "${{ inputs.force }}" != "true" ] && gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" --json assets \
+               -q '.assets[].name' | grep -qx 'pack-nllb.json'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Free disk space and add swap
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL "$AGENT_TOOLSDIRECTORY/CodeQL" || true
+          sudo docker image prune --all --force || true
+          sudo swapoff -a || true
+          sudo fallocate -l 24G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile && sudo swapon /mnt/swapfile
+          sudo mkdir -p /mnt/work && sudo chown -R "$USER" /mnt/work
+          free -g; df -h / /mnt
+      - uses: actions/setup-python@v5
+        if: steps.skip.outputs.skip != 'true'
+        with:
+          python-version: '3.11'
+      - name: Install the exporter
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          # One resolver run with torch pinned: a later install must not upgrade it (newer torch needs onnxscript).
+          pip install --quiet --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.5.1+cpu" \
+            "transformers==4.46.3" "optimum[exporters]==1.23.3" "onnx==1.17.0" "onnxruntime==1.22.0" \
+            "accelerate==1.1.1" sentencepiece sacrebleu "numpy<2"
+          python -c "import torch, optimum, onnx; print(torch.__version__, onnx.__version__)"
+      - name: Export NLLB-200 distilled 1.3B to ONNX
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          # Merging the two fp32 decoders exceeds protobuf's 2 GB limit; build_nllb_large.py merges them after INT8.
+          optimum-cli export onnx --model facebook/nllb-200-distilled-1.3B --task text2text-generation-with-past \
+            --no-post-process /mnt/work/export
+          rm -rf ~/.cache/huggingface
+          ls -la /mnt/work/export; df -h /mnt
+      - name: Quantize and convert to the app's layout
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          python tools/variants/build_nllb_large.py /mnt/work/export /mnt/work/out/nllb-1.3b
+          rm -rf /mnt/work/export
+      - name: Compare with the built-in 600M model
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/source"
+          gh release download v1.0.4 --repo "$GITHUB_REPOSITORY" --pattern ShonaVoice-Offline.apk --dir "$RUNNER_TEMP/source"
+          python tools/prepare_models.py --source-pack --apk "$RUNNER_TEMP/source/ShonaVoice-Offline.apk"
+          rm -rf "$RUNNER_TEMP/source"
+          python - <<'EOF'
+          import base64, json
+          from pathlib import Path
+          d = Path("model-assets/embedded_models/nllb")
+          src = (d / "decoder.onnx").read_bytes()
+          recipe = json.loads(Path("tools/variants/decoder-beam-600m.json").read_text())
+          out = bytearray()
+          for op in recipe["ops"]:
+              if "data" in op: out += base64.b64decode(op["data"])
+              else: s, n = op["copy"]; out += src[s:s + n]
+          (d / "decoder-app.onnx").write_bytes(out)
+          EOF
+          python tools/variants/check_nllb.py 600M=model-assets/embedded_models/nllb:model-assets/embedded_models/nllb/decoder-app.onnx \
+            1.3B=/mnt/work/out/nllb-1.3b | tee /mnt/work/out/nllb-check.txt
+      - name: Publish
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          cd /mnt/work/out
+          for f in encoder.onnx decoder.onnx config.json sentencepiece.bpe.model; do cp -l "nllb-1.3b/$f" "nllb-1.3b-$f"; done
+          python "$GITHUB_WORKSPACE/tools/variants/make_pack.py" pack-nllb.json --id nllb-1.3b --kind translation \
+            --title "NLLB 1.3B" --license "CC BY-NC 4.0, Meta AI" \
+            --note "Та же семья моделей, что встроенная, но в два раза больше: точнее, примерно вдвое медленнее и требует больше памяти." \
+            nllb-1.3b-encoder.onnx=nllb-1.3b-encoder.onnx=nllb-1.3b/encoder.onnx \
+            nllb-1.3b-decoder.onnx=nllb-1.3b-decoder.onnx=nllb-1.3b/decoder.onnx \
+            nllb-1.3b-config.json=nllb-1.3b-config.json=nllb-1.3b/config.json \
+            nllb-1.3b-sentencepiece.bpe.model=nllb-1.3b-sentencepiece.bpe.model=nllb-1.3b/sentencepiece.bpe.model
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber \
+            nllb-1.3b-encoder.onnx nllb-1.3b-decoder.onnx nllb-1.3b-config.json nllb-1.3b-sentencepiece.bpe.model nllb-check.txt
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber pack-nllb.json
+
+  voices:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check whether the packs are already published
+        id: skip
+        run: |
+          if [ "${{ inputs.force }}" != "true" ] && gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" --json assets \
+               -q '.assets[].name' | grep -qx 'pack-voices.json'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.skip.outputs.skip != 'true'
+        with:
+          python-version: '3.11'
+      - name: Download Piper voices and GigaAM from sherpa-onnx
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/dl" packs out
+          cd "$RUNNER_TEMP/dl"
+          for v in denis dmitri irina ruslan; do
+            gh release download tts-models --repo k2-fsa/sherpa-onnx --pattern "vits-piper-ru_RU-$v-medium.tar.bz2"
+            tar xjf "vits-piper-ru_RU-$v-medium.tar.bz2"
+            dir="vits-piper-ru_RU-$v-medium"
+            ls -la "$dir"
+            mkdir -p "$GITHUB_WORKSPACE/packs/piper-ru-$v"
+            cp "$dir"/*.onnx "$GITHUB_WORKSPACE/packs/piper-ru-$v/model.onnx"
+            cp "$dir/tokens.txt" "$GITHUB_WORKSPACE/packs/piper-ru-$v/tokens.txt"
+            [ -d "$GITHUB_WORKSPACE/packs/espeak-ng-data" ] || cp -r "$dir/espeak-ng-data" "$GITHUB_WORKSPACE/packs/espeak-ng-data"
+            find "$dir" -maxdepth 1 -iname '*card*' -o -maxdepth 1 -iname '*.json' | head
+          done
+          echo "GigaAM candidates:"
+          gh release view asr-models --repo k2-fsa/sherpa-onnx --json assets -q '.assets[].name' | grep -i 'giga' | tee giga.txt
+          pick=$(grep -i 'nemo-ctc' giga.txt | grep -i 'v3' | grep -v -i 'punct\|rnnt\|e2e' | head -1)
+          [ -n "$pick" ] || pick=$(grep -i 'nemo-ctc' giga.txt | grep -i 'v2' | head -1)
+          [ -n "$pick" ] || pick=$(grep -i 'ctc' giga.txt | head -1)
+          echo "Using $pick"
+          gh release download asr-models --repo k2-fsa/sherpa-onnx --pattern "$pick"
+          tar xjf "$pick"
+          dir="${pick%.tar.bz2}"
+          ls -la "$dir"
+          mkdir -p "$GITHUB_WORKSPACE/packs/gigaam-ru"
+          model=$(ls "$dir"/*.int8.onnx 2>/dev/null | head -1); [ -n "$model" ] || model=$(ls "$dir"/*.onnx | head -1)
+          cp "$model" "$GITHUB_WORKSPACE/packs/gigaam-ru/model.onnx"
+          cp "$dir/tokens.txt" "$GITHUB_WORKSPACE/packs/gigaam-ru/tokens.txt"
+          echo "$pick" > "$GITHUB_WORKSPACE/out/gigaam-source.txt"
+      - name: Check synthesis and recognition
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          pip install --quiet "sherpa-onnx==${SHERPA_VERSION#v}" soundfile scipy numpy
+          python tools/variants/check_voices.py packs out/samples | tee out/voices-check.txt
+      - name: Publish
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          (cd packs && zip -q -r -X ../out/espeak-ng-data.zip espeak-ng-data)
+          cd out
+          for v in denis dmitri irina ruslan; do
+            cp "../packs/piper-ru-$v/model.onnx" "piper-ru-$v.onnx"
+            cp "../packs/piper-ru-$v/tokens.txt" "piper-ru-$v.tokens.txt"
+            cp "samples/piper-ru-$v.wav" "sample-piper-ru-$v.wav"
+          done
+          cp ../packs/gigaam-ru/model.onnx gigaam-ru.onnx
+          cp ../packs/gigaam-ru/tokens.txt gigaam-ru.tokens.txt
+          declare -A NAMES=([denis]="Денис" [dmitri]="Дмитрий" [irina]="Ирина" [ruslan]="Руслан")
+          for v in denis dmitri irina ruslan; do
+            python "$GITHUB_WORKSPACE/tools/variants/make_pack.py" pack-voices.json --id "piper-ru-$v" --kind voice-ru \
+              --title "Piper · ${NAMES[$v]}" --license "Piper voice, see rhasspy/piper-voices" \
+              --note "Нейросетевой русский голос Piper, 22 кГц." \
+              "piper-ru-$v.onnx=piper-ru-$v.onnx=piper-ru-$v/model.onnx" \
+              "piper-ru-$v.tokens.txt=piper-ru-$v.tokens.txt=piper-ru-$v/tokens.txt" \
+              "espeak-ng-data.zip=espeak-ng-data.zip=espeak-ng-data.zip=espeak-ng-data"
+          done
+          python "$GITHUB_WORKSPACE/tools/variants/make_pack.py" pack-voices.json --id gigaam-ru --kind asr-ru \
+            --title "GigaAM (Сбер)" --license "MIT, Salute Developers" \
+            --note "Распознавание русской речи от Сбера ($(cat gigaam-source.txt)). Обычно ошибается реже, чем MMS." \
+            "gigaam-ru.onnx=gigaam-ru.onnx=gigaam-ru/model.onnx" "gigaam-ru.tokens.txt=gigaam-ru.tokens.txt=gigaam-ru/tokens.txt"
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber \
+            piper-ru-*.onnx piper-ru-*.tokens.txt sample-piper-ru-*.wav espeak-ng-data.zip gigaam-ru.onnx gigaam-ru.tokens.txt voices-check.txt
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber pack-voices.json
+
+  catalog:
+    needs: [release, nllb, voices]
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge the published packs into catalog.json
+        run: |
+          mkdir parts && cd parts
+          for p in pack-nllb.json pack-voices.json; do
+            gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$p" || true
+          done
+          python3 - <<'EOF'
+          import json
+          from pathlib import Path
+          packs = []
+          for name in ("pack-nllb.json", "pack-voices.json"):
+              if Path(name).is_file():
+                  packs += json.loads(Path(name).read_text())
+          Path("catalog.json").write_text(json.dumps({"version": 1, "packs": packs}, ensure_ascii=False, indent=2) + "\n")
+          print([p["id"] for p in packs])
+          EOF
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber catalog.json

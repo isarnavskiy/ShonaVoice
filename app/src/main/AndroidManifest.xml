@@ -1,9 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Only for the one-time download of NLLB 1.3B, GigaAM and Piper on first launch (BootstrapActivity).
+         Translation, recognition and speech run on the phone. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
-    <queries>
-        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
-    </queries>
     <application android:label="${appLabel}" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:theme="@style/VoiceTheme">
         <activity android:name="dev.nikita.voice.BootstrapActivity" android:exported="true" android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize">
             <intent-filter>

@@ -33,6 +33,8 @@ if (!Promise.prototype.finally) {
   let serial = 0;
   let speech = null;
   const recentTranslations = new Map();
+  // Model and route of the latest translation, shown under it and saved in the journal.
+  let lastVariant = '';
   function request(start, event, signal) {
     const id = ++serial;
     let abort;
@@ -136,13 +138,48 @@ if (!Promise.prototype.finally) {
     async translate(text, from, to, signal) {
       if (signal && signal.aborted) throw new DOMException('Операция остановлена.', 'AbortError');
       const key = JSON.stringify([from, to, text]);
-      if (recentTranslations.has(key)) return recentTranslations.get(key);
-      const value = await request(id => native.translate(id, text, from, to), null, signal).promise;
+      if (recentTranslations.has(key)) {
+        const cached = recentTranslations.get(key);
+        lastVariant = cached.variant;
+        return cached.value;
+      }
+      let variant = '';
+      const value = await request(id => native.translate(id, text, from, to), (type, label) => {
+        if (type === 'variant') variant = label;
+      }, signal).promise;
+      lastVariant = variant;
       if (value && value.trim()) {
         if (recentTranslations.size >= 32) recentTranslations.delete(recentTranslations.keys().next().value);
-        recentTranslations.set(key, value);
+        recentTranslations.set(key, { value, variant });
       }
       return value;
+    },
+    lastVariant() {
+      return lastVariant;
+    },
+    // Comparing models, routes and voices (test build). Absent in older Android builds.
+    variants() {
+      if (typeof native.variants !== 'function') return null;
+      try {
+        return JSON.parse(native.variants());
+      } catch (_unused) {
+        return null;
+      }
+    },
+    setVariants(settings) {
+      if (typeof native.setVariants === 'function') native.setVariants(JSON.stringify(settings));
+      recentTranslations.clear();
+    },
+    downloadAction(action, packId) {
+      if (typeof native.downloadAction === 'function') native.downloadAction(action, packId || '');
+    },
+    compare(text, from, to, onResult, signal) {
+      return request(id => native.compare(id, text, from, to), (type, value) => {
+        if (type !== 'variant-result') return;
+        try {
+          onResult(JSON.parse(value));
+        } catch (_unused) {}
+      }, signal).promise;
     },
     prepare(from, to, voiceId) {
       if (typeof native.prepare === 'function') native.prepare(from, to, voiceId || '');
@@ -152,7 +189,7 @@ if (!Promise.prototype.finally) {
     },
     speak(text, lang, voiceId) {
       const job = request(id => {
-        if (lang === 'sn' && voiceId && typeof native.speakWithVoice === 'function') {
+        if (voiceId && typeof native.speakWithVoice === 'function') {
           native.speakWithVoice(id, text, lang, voiceId);
         } else native.speak(id, text, lang);
       });
@@ -174,8 +211,9 @@ if (!Promise.prototype.finally) {
       };
     },
     journal: Object.freeze({
-      add(from, to, source, translation, mode) {
-        if (typeof native.journalAdd === 'function') native.journalAdd(from, to, source, translation, mode);
+      add(from, to, source, translation, mode, variant) {
+        if (variant && typeof native.journalAddVariant === 'function') native.journalAddVariant(from, to, source, translation, mode, variant);
+        else if (typeof native.journalAdd === 'function') native.journalAdd(from, to, source, translation, mode);
       },
       read() {
         if (typeof native.journalRead !== 'function') return [];
@@ -197,6 +235,14 @@ if (!Promise.prototype.finally) {
       recentTranslations.clear();
     },
     receive(event) {
+      if (event.type === 'downloads') {
+        try {
+          window.dispatchEvent(new CustomEvent('nikita-variants', {
+            detail: JSON.parse(event.value)
+          }));
+        } catch (_unused) {}
+        return;
+      }
       if (event.type === 'timing') {
         try {
           window.dispatchEvent(new CustomEvent('nikita-timing', {

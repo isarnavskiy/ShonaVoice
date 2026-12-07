@@ -3,6 +3,8 @@ package dev.nikita.voice
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import android.icu.text.Transliterator
+import android.os.Build
 import org.json.JSONObject
 import java.io.File
 import java.nio.LongBuffer
@@ -15,7 +17,9 @@ internal object EveryVoiceShona {
         val vocab = config.getJSONObject("tokens")
         val rate = config.getInt("sample_rate")
         check(rate == 22050) { "Неподходящая частота озвучивания EveryVoice." }
-        val phrases = ShonaProsody.plan(text, preserveSymbols = true) { vocab.has(it.toString()) }
+        // Letters the voice never heard (l, q, x, accents, Cyrillic, other scripts) are spelled with ones it knows.
+        val spoken = EveryVoiceText.spell(text, { vocab.has(it.toString()) }, ::latin)
+        val phrases = ShonaProsody.plan(spoken, preserveSymbols = true) { vocab.has(it.toString()) }
         require(phrases.isNotEmpty()) { "В тексте нет слов для озвучивания." }
         val env = OrtEnvironment.getEnvironment()
         val acousticFile = File(directory, "acoustic.onnx")
@@ -65,6 +69,10 @@ internal object EveryVoiceShona {
             }
         }
     }
+
+    /** Android 10+ spells any script in Latin letters (北京 → běi jīng); older phones skip such words. */
+    private fun latin(text: String): String =
+        if (Build.VERSION.SDK_INT >= 29) Transliterator.getInstance("Any-Latin").transliterate(text) else text
 
     private fun configure(options: OrtSession.SessionOptions) {
         options.setIntraOpNumThreads(ModelCache.threads())

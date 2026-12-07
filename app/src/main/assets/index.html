@@ -313,6 +313,29 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   .linkbtn:enabled:hover, .phrase-list button:hover { color: var(--link-hover); }
 }
 @media (prefers-reduced-motion: reduce) { .mic[data-phase="recording"], .live-toggle[aria-pressed="true"] { animation: none; } }
+/* Route comparison and the downloaded models. */
+.variant-label { color: var(--subtle); font-size: .72rem; line-height: 1.35; padding: 0 7px 2px 0; }
+.compare-bar { display: flex; justify-content: center; margin-top: 8px; }
+.compare-panel { margin-top: 10px; padding: 12px 15px; }
+.compare-panel .sec-head h2 { font-size: .95rem; }
+.compare-status { color: var(--muted); font-size: .8rem; line-height: 1.4; margin: 6px 0 0; }
+.variant-row { border-top: 1px solid var(--divider); padding: 9px 0; overflow-wrap: anywhere; margin-top: 8px; }
+.variant-row .head { display: flex; gap: 8px; align-items: baseline; color: var(--subtle); font-size: .74rem; font-variant-numeric: tabular-nums; }
+.variant-row .head strong { color: var(--text); font-weight: 650; }
+.variant-row .head .ms { margin-left: auto; white-space: nowrap; }
+.variant-row .text { font-size: 1.05rem; line-height: 1.35; margin-top: 4px; white-space: pre-wrap; }
+.variant-row.error .text { color: var(--message); font-size: .85rem; }
+.variant-row .row-tools { display: flex; gap: 14px; margin-top: 4px; }
+.variant-row[data-current="true"] .head strong { color: var(--accent); }
+.pack { border: 1px solid var(--divider); border-radius: 11px; background: var(--page); padding: 10px 11px; margin-top: 8px; }
+.pack-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.pack-head strong { font-size: .86rem; }
+.pack-head small { color: var(--subtle); font-size: .74rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pack p { margin: 4px 0 0; font-size: .78rem; }
+.pack progress { width: 100%; height: 6px; margin-top: 7px; accent-color: var(--accent); }
+.pack .row-tools { display: flex; gap: 14px; margin-top: 4px; flex-wrap: wrap; }
+.pack .pack-error { color: var(--message); }
+.subhead { font-size: .85rem; font-weight: 650; margin: 16px 0 2px; }
 .models-credit { color: var(--muted); font-size: .86rem; line-height: 1.5; margin: 16px 0 8px; }
 .models-credit summary { cursor: pointer; font-weight: 600; }
 .models-credit p { margin: 6px 0; }
@@ -348,6 +371,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
         </div>
         <div class="result-area">
           <div id="output" class="placeholder" lang="sn" aria-live="polite">Здесь появится перевод</div>
+          <p id="variantLabel" class="variant-label" hidden></p>
           <div class="result-tools">
             <button type="button" class="icon listen" id="listen" title="Озвучить перевод"><i data-i="sound"></i><span class="sr">Озвучить</span></button>
             <div class="side-tools">
@@ -356,6 +380,12 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
             </div>
           </div>
         </div>
+      </section>
+      <div class="compare-bar" id="compareBar" hidden><button type="button" class="linkbtn" id="compare">Сравнить варианты перевода</button></div>
+      <section id="comparePanel" class="compare-panel surface" aria-labelledby="compareTitle" hidden>
+        <div class="sec-head"><h2 id="compareTitle">Сравнение вариантов</h2><button type="button" class="linkbtn" id="compareClose"><i data-i="x"></i>Скрыть</button></div>
+        <p class="compare-status" id="compareStatus" role="status"></p>
+        <div id="compareList"></div>
       </section>
       <div class="live-bar">
         <button type="button" class="live-toggle" id="live" aria-pressed="false"><i data-i="live"></i><span id="liveLabel">Начать непрерывный перевод</span></button>
@@ -420,7 +450,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       <h3 id="voiceSettings">Микрофон и озвучивание</h3>
       <p id="recInfo"></p>
       <div class="voice-choice" id="shonaVoiceChoice" hidden>
-        <label for="shonaVoice">Модель озвучивания на шона</label>
+        <label for="shonaVoice" id="shonaVoiceLabel">Голос шона</label>
         <select id="shonaVoice"></select>
         <p class="voice-sample-text">Пример звучания · <span id="shonaSample" lang="sn">Mhoro! Makadii?</span></p>
         <button type="button" class="linkbtn" id="previewShona">Прослушать пример</button>
@@ -431,7 +461,22 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       <label class="checkline"><span><strong>Проверять текст после записи</strong><small>Можно исправить распознанные слова перед переводом.</small></span><input type="checkbox" id="reviewText"></label>
       <label class="checkline"><span><strong>Читать перевод вслух после записи</strong><small>Для введённого текста есть кнопка озвучивания.</small></span><input type="checkbox" id="autoSpeak" checked></label>
     </section>
-    <details class="models-credit"><summary>О приложении и моделях</summary><p>За перевод отвечает NLLB-200, за распознавание речи и один из вариантов озвучивания — модели MMS. Meta AI распространяет эти модели по лицензии CC BY-NC 4.0. Дополнительный голос шона EveryVoice OpenBible от multilingual-tts распространяется по лицензии CC BY-SA 4.0.</p><p>В приложении используются ONNX Runtime и SentencePiece. Сведения об исходных моделях, авторах и изменениях включены в APK.</p></details>
+    <section class="settings-group" id="variantSettings" aria-labelledby="variantTitle" hidden>
+      <h3 id="variantTitle">Модели и маршрут перевода</h3>
+      <p>Перевод: NLLB 1.3B. Распознавание русской речи: GigaAM. Русский голос: Piper. Голос шона: EveryVoice. Под каждым переводом видно, каким путём он сделан, а кнопка «Сравнить варианты перевода» показывает перевод напрямую и через английский.</p>
+      <div class="voice-choice"><label for="routeSnRu">Шона → русский</label><select id="routeSnRu"><option value="pivot">Через английский</option><option value="direct">Напрямую</option></select></div>
+      <div class="voice-choice"><label for="routeRuSn">Русский → шона</label><select id="routeRuSn"><option value="direct">Напрямую</option><option value="pivot">Через английский</option></select></div>
+      <div class="voice-choice"><label for="ruVoiceChoice">Русский голос Piper</label><select id="ruVoiceChoice"></select>
+        <p class="voice-sample-text">Пример звучания · <span id="ruSample" lang="ru">Здравствуйте! Как вас зовут? Встреча будет в пятницу в три часа дня.</span></p>
+        <button type="button" class="linkbtn" id="previewRu">Прослушать пример</button>
+        <p id="ruPreviewNotice" role="status" hidden></p>
+      </div>
+      <h4 class="subhead">Скачанные модели</h4>
+      <p id="downloadsInfo"></p>
+      <div id="packList"></div>
+      <button type="button" class="linkbtn" id="downloadAll" hidden>Скачать модели</button>
+    </section>
+    <details class="models-credit"><summary>О приложении и моделях</summary><p>За перевод отвечает NLLB-200 1.3B, за распознавание речи шона — MMS. Meta AI распространяет эти модели по лицензии CC BY-NC 4.0. Русскую речь распознаёт GigaAM v3 от Сбера (лицензия MIT), русским голосом говорит Piper, голос шона EveryVoice OpenBible от multilingual-tts распространяется по лицензии CC BY-SA 4.0.</p><p>В приложении используются ONNX Runtime, sherpa-onnx и SentencePiece. Сведения об исходных моделях, авторах и изменениях включены в APK.</p></details>
     <button type="button" id="feedback" class="linkbtn feedback"><i data-i="comment"></i>Обратная связь<i data-i="east"></i></button>
   </section>
   <section id="feedbackPane" hidden>
@@ -797,6 +842,11 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     return a.ru === b.ru && a.sn === b.sn;
   }
   let liveJob = null;
+  let compareJob = null;
+  function showVariant(label) {
+    $('variantLabel').textContent = label ? 'Вариант: ' + label : '';
+    $('variantLabel').hidden = !label;
+  }
   function controls() {
     const voiceBusy = phase !== 'idle' || !!liveJob,
       val = $('input').value;
@@ -807,6 +857,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     $('live').disabled = !liveJob && (phase !== 'idle' || pending);
     for (const id of ['srcLang', 'dstLang', 'swap']) $(id).disabled = voiceBusy;
     $('copy').disabled = $('save').disabled = $('listen').disabled = !result || voiceBusy || pending;
+    $('compare').disabled = !compareJob && (!val.trim() || voiceBusy || pending);
     $('clear').disabled = !val || voiceBusy;
     const count = units(val).length;
     $('counter').textContent = count + ' / ' + MAX_INPUT;
@@ -816,6 +867,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     $('save').title = $('save').ariaLabel = has ? 'Убрать из избранного' : 'Сохранить перевод';
   }
   function setResult(text = '', hint = 'Здесь появится перевод') {
+    if (!text || text !== result) showVariant('');
     result = text;
     $('output').textContent = text || hint;
     $('output').classList.toggle('long-text', text.length > 220);
@@ -827,6 +879,8 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     $('listen').dataset.active = '';
     $('previewShona').dataset.active = '';
     $('previewShona').textContent = 'Прослушать пример';
+    $('previewRu').dataset.active = '';
+    $('previewRu').textContent = 'Прослушать пример';
     if (playing) {
       playing.pause();
       playing = null;
@@ -900,6 +954,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     // Load the recognizer, translator and voice for this direction in the background.
     if (device && cap.translation === true) {
       device.setFastTranslation($('fastTranslation').checked);
+      applyVariants();
       device.prepare(from, dest(), $('shonaVoice').value || '');
     }
   }
@@ -1032,7 +1087,9 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       if (id !== epoch) return;
       if (!((_translated = translated) !== null && _translated !== void 0 && _translated.trim())) throw Error('Модель вернула пустой перевод. Попробуйте уточнить формулировку.');
       setResult(translated);
-      if (device && device.journal) device.journal.add(from, dest(), text, translated, voiceDraft ? 'voice' : 'text');
+      const variant = device && device.lastVariant ? device.lastVariant() : '';
+      showVariant(variant);
+      if (device && device.journal) device.journal.add(from, dest(), text, translated, voiceDraft ? 'voice' : 'text', variant);
       const numbersDiffer = numberSequence(text) !== numberSequence(translated);
       if (numbersDiffer) message('Запись чисел в переводе отличается от исходной. Сверьте суммы, даты и номера.');
       if (voiceDraft && $('autoSpeak').checked && !numbersDiffer) listen();
@@ -1142,7 +1199,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       const time = document.createElement('time'),
         src = document.createElement('div'),
         dst = document.createElement('div');
-      time.textContent = clock(d) + ' · ' + (langs[e.from] || e.from) + ' → ' + (langs[e.to] || e.to) + ' · ' + (modeNames[e.mode] || e.mode);
+      time.textContent = clock(d) + ' · ' + (langs[e.from] || e.from) + ' → ' + (langs[e.to] || e.to) + ' · ' + (modeNames[e.mode] || e.mode) + (typeof e.variant === 'string' && e.variant ? ' · ' + e.variant : '');
       src.className = 'src';
       src.textContent = e.source;
       src.lang = e.from;
@@ -1300,7 +1357,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
           a.textContent = e.source;
           tech.className = 'tech';
           tech.hidden = !$('showTimings').checked;
-          tech.textContent = 'распознавание ' + seconds(e.asrMs) + ' · перевод ' + seconds(e.mtMs) + (e.loadMs >= 300 ? ' · загрузка моделей ' + seconds(e.loadMs) : '');
+          tech.textContent = 'распознавание ' + seconds(e.asrMs) + ' · перевод ' + seconds(e.mtMs) + (e.loadMs >= 300 ? ' · загрузка моделей ' + seconds(e.loadMs) : '') + (e.variant ? ' · ' + e.variant : '');
           item.append(meta, b, a, tech);
         });
         $('input').value = e.source;
@@ -1400,7 +1457,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     };
     try {
       if (device) {
-        await device.speak(text, lang, lang === 'sn' ? $('shonaVoice').value : '');
+        await device.speak(text, lang, lang === 'sn' ? $('shonaVoice').value : currentRuVoice());
         done();
         return;
       }
@@ -1545,7 +1602,10 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
     if (feedback) {
       renderNotes();
       $('noteStatus').textContent = 'Заметки хранятся на этом телефоне. Их можно скопировать и отправить в чат.';
-    } else refreshMode();
+    } else {
+      refreshMode();
+      refreshVariants();
+    }
     if (!$('dialog').open) $('dialog').showModal();
     if (feedback) $('part').focus();else if (showModelStatus) $('modelStatus').focus();
   }
@@ -1553,7 +1613,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   $('settings').onclick = () => openModal(false);
   $('close').onclick = () => $('dialog').close();
   $('dialog').addEventListener('close', () => {
-    if (!$('dialog').open && $('previewShona').dataset.active === '1') speechStop();
+    if (!$('dialog').open && ($('previewShona').dataset.active === '1' || $('previewRu').dataset.active === '1')) speechStop();
   });
   $('dialog').onclick = e => {
     if (e.target === $('dialog')) {
@@ -1607,7 +1667,10 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
         select.appendChild(new Option(entry.name, entry.id));
       }
     }
-    $('shonaVoiceChoice').hidden = select.options.length < 2;
+    // EveryVoice is the only Shona voice: show its sample without a one-item list.
+    $('shonaVoiceChoice').hidden = select.options.length < 1;
+    select.hidden = select.options.length < 2;
+    $('shonaVoiceLabel').textContent = select.options.length === 1 ? 'Голос шона: ' + select.options[0].text : 'Голос шона';
     if (select.options.length) {
       const choices = Array.from(select.options, option => option.value);
       const previous = loadPreference('shonaVoice', '');
@@ -1644,10 +1707,11 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   };
   function renderModelStatus() {
     renderShonaVoices();
-    const ready = cap.translation === true;
+    const missing = Array.isArray(cap.missing) ? cap.missing : [];
+    const ready = cap.translation === true && !missing.length;
     $('modelStatus').dataset.ready = String(ready);
-    $('modelTitle').textContent = ready ? 'Можно переводить' : 'Перевод ещё не настроен';
-    $('modelInfo').textContent = ready ? 'Можно переводить с русского на шона и обратно. Текст и записи обрабатываются на телефоне.' : device ? 'Не удалось прочитать встроенные модели. Закройте приложение и откройте снова, чтобы проверить файлы.' : 'Модели не подключены. Чтобы переводить текст, запустите Start.cmd из комплекта для Windows или откройте Shona Voice на Android с установленными моделями.';
+    $('modelTitle').textContent = ready ? 'Можно переводить' : cap.translation === true ? 'Модели ещё не скачаны' : 'Перевод ещё не настроен';
+    $('modelInfo').textContent = ready ? 'Можно переводить с русского на шона и обратно. Текст и записи обрабатываются на телефоне.' : cap.translation === true ? 'Не хватает: ' + missing.join(', ') + '. Ход загрузки и кнопка «Скачать модели» — ниже, в разделе «Модели и маршрут перевода». Скачивание нужно один раз.' : device ? 'Не удалось прочитать встроенные модели. Закройте приложение и откройте снова, чтобы проверить файлы.' : 'Модели не подключены. Чтобы переводить текст, запустите Start.cmd из комплекта для Windows или откройте Shona Voice на Android с установленными моделями.';
     $('recInfo').textContent = cap.asr ? 'Записывайте до ' + VoiceInput.maxRecordingSeconds + ' секунд на русском или шона. Распознавание речи и озвучивание работают без интернета.' : 'Запись можно прослушать. Чтобы приложение превращало речь в текст, подключите модели.';
   }
   let statusRequest = 0;
@@ -1670,6 +1734,219 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
       renderModelStatus();
     });
   }
+
+  // ---- Route, Russian voice and the downloaded models ----
+  const variantDefaults = {
+    routeSnRu: 'pivot',
+    routeRuSn: 'direct',
+    ruVoice: 'piper-ru-irina'
+  };
+  let variantInfo = null;
+  // Values in effect: a voice that is not downloaded yet falls back to one that is.
+  let effectiveVariants = Object.assign({}, variantDefaults);
+  function currentRuVoice() {
+    return effectiveVariants.ruVoice;
+  }
+  function applyVariants() {
+    if (device && device.setVariants && variantInfo) device.setVariants(effectiveVariants);
+  }
+  const megabytes = bytes => bytes >= 1024 * 1024 * 1024 ? (bytes / 1024 / 1024 / 1024).toFixed(2).replace('.', ',') + ' ГБ' : Math.max(1, Math.round(bytes / 1024 / 1024)) + ' МБ';
+  function renderVariants(info) {
+    variantInfo = info && Array.isArray(info.ruVoices) ? info : null;
+    $('variantSettings').hidden = !variantInfo;
+    $('compareBar').hidden = !variantInfo;
+    if (!variantInfo) return;
+    for (const id of ['routeSnRu', 'routeRuSn']) {
+      $(id).value = loadPreference(id, variantDefaults[id]);
+      effectiveVariants[id] = $(id).value;
+    }
+    const select = $('ruVoiceChoice');
+    const fallback = variantInfo.defaultRuVoice || variantDefaults.ruVoice;
+    const wanted = loadPreference('ruVoice', fallback);
+    select.replaceChildren();
+    for (const option of variantInfo.ruVoices) {
+      const item = new Option(option.name + (option.ready ? '' : ' · не скачан'), option.id);
+      item.disabled = !option.ready;
+      select.append(item);
+    }
+    const ready = Array.from(select.options).filter(o => !o.disabled).map(o => o.value);
+    select.value = ready.includes(wanted) ? wanted : ready.includes(fallback) ? fallback : ready[0] || fallback;
+    effectiveVariants.ruVoice = select.value || fallback;
+    applyVariants();
+    renderPacks(variantInfo.downloads || {});
+  }
+  function packRow(pack) {
+    const box = document.createElement('div');
+    box.className = 'pack';
+    const head = document.createElement('div'),
+      title = document.createElement('strong'),
+      size = document.createElement('small'),
+      status = document.createElement('p');
+    head.className = 'pack-head';
+    title.textContent = pack.title;
+    size.textContent = megabytes(pack.bytes);
+    head.append(title, size);
+    box.append(head);
+    if (pack.downloading) {
+      const bar = document.createElement('progress');
+      bar.max = Math.max(1, pack.bytes);
+      bar.value = Math.min(pack.received || 0, pack.bytes);
+      status.textContent = 'Скачивается: ' + Math.floor(100 * (pack.received || 0) / Math.max(1, pack.bytes)) + ' %';
+      box.append(bar);
+    } else if (pack.ready) {
+      status.textContent = 'Скачана, работает без интернета.';
+    } else {
+      status.textContent = pack.error || 'Ещё не скачана.';
+      if (pack.error) status.className = 'pack-error';
+    }
+    box.append(status);
+    return box;
+  }
+  function renderPacks(downloads) {
+    const list = $('packList');
+    list.replaceChildren();
+    const packs = Array.isArray(downloads.packs) ? downloads.packs : [];
+    for (const pack of packs) list.append(packRow(pack));
+    const missing = packs.filter(pack => !pack.ready);
+    const left = Math.max(0, (downloads.total || 0) - (downloads.done || 0));
+    $('downloadsInfo').textContent = !missing.length ? 'Все модели на телефоне. Интернет больше не нужен.' :
+      downloads.busy ? 'Скачиваю модели: осталось ' + megabytes(left) + '. Можно пользоваться приложением, перевод заработает после загрузки.' :
+      'Не хватает ' + megabytes(left) + '. Свободно на телефоне: ' + megabytes(downloads.freeBytes || 0) + '.';
+    $('downloadAll').hidden = !missing.length || !!downloads.busy;
+    $('downloadAll').textContent = (packs.some(pack => pack.error) ? 'Повторить скачивание' : 'Скачать модели') + ' · ' + megabytes(left);
+  }
+  function refreshVariants() {
+    if (!device || !device.variants) return;
+    renderVariants(device.variants());
+  }
+  window.addEventListener('nikita-variants', ({
+    detail
+  }) => {
+    renderVariants(detail);
+    const packs = detail && detail.downloads && Array.isArray(detail.downloads.packs) ? detail.downloads.packs : [];
+    if (packs.length && packs.every(pack => pack.ready) && Array.isArray(cap.missing) && cap.missing.length) refreshMode();
+  });
+  for (const id of ['routeSnRu', 'routeRuSn', 'ruVoiceChoice']) {
+    $(id).onchange = () => {
+      const pref = id === 'ruVoiceChoice' ? 'ruVoice' : id;
+      store(pref, $(id).value);
+      effectiveVariants[pref] = $(id).value;
+      if (id === 'ruVoiceChoice') speechStop();
+      applyVariants();
+      prepareModels();
+    };
+  }
+  $('downloadAll').onclick = () => device.downloadAction('download-all');
+  $('previewRu').onclick = async () => {
+    const button = $('previewRu');
+    const wasPlaying = button.dataset.active === '1';
+    speechStop();
+    $('ruPreviewNotice').hidden = true;
+    if (wasPlaying) return;
+    const token = soundToken;
+    button.dataset.active = '1';
+    button.textContent = 'Остановить пример';
+    try {
+      await device.speak($('ruSample').textContent, 'ru', currentRuVoice());
+    } catch (error) {
+      if (token === soundToken) {
+        $('ruPreviewNotice').textContent = error.message;
+        $('ruPreviewNotice').hidden = false;
+      }
+    } finally {
+      if (token === soundToken) speechStop();
+    }
+  };
+  function variantRow(item, src, dst, sourceText) {
+    const row = document.createElement('div');
+    row.className = 'variant-row' + (item.error ? ' error' : '');
+    row.dataset.current = String((item.viaEnglish ? 'pivot' : 'direct') === effectiveVariants[src === 'sn' ? 'routeSnRu' : 'routeRuSn']);
+    const head = document.createElement('div'),
+      name = document.createElement('strong'),
+      route = document.createElement('span'),
+      ms = document.createElement('span'),
+      text = document.createElement('div'),
+      tools = document.createElement('div');
+    head.className = 'head';
+    name.textContent = item.model;
+    route.textContent = item.route + (row.dataset.current === 'true' ? ' · выбран' : '');
+    ms.className = 'ms';
+    ms.textContent = seconds(item.ms) + (item.loadMs >= 300 ? ', из них загрузка ' + seconds(item.loadMs) : '');
+    head.append(name, route, ms);
+    text.className = 'text';
+    text.lang = dst;
+    text.textContent = item.error || item.text;
+    tools.className = 'row-tools';
+    row.append(head, text);
+    if (!item.error) {
+      const say = document.createElement('button'),
+        pick = document.createElement('button');
+      say.type = pick.type = 'button';
+      say.className = pick.className = 'linkbtn';
+      say.textContent = 'Озвучить';
+      say.onclick = async () => {
+        speechStop();
+        try {
+          await device.speak(item.text, dst, dst === 'sn' ? $('shonaVoice').value : currentRuVoice());
+        } catch (e) {
+          if (e.name !== 'AbortError') $('compareStatus').textContent = e.message;
+        }
+      };
+      pick.textContent = 'Сделать основным';
+      pick.onclick = () => {
+        const routeKey = src === 'sn' ? 'routeSnRu' : 'routeRuSn';
+        store(routeKey, item.viaEnglish ? 'pivot' : 'direct');
+        refreshVariants();
+        prepareModels();
+        $('compareList').querySelectorAll('.variant-row').forEach(r => {
+          r.dataset.current = String(r === row);
+        });
+        if ($('input').value.trim() === sourceText) {
+          setResult(item.text);
+          showVariant(item.model + ' · ' + item.route);
+        }
+        $('compareStatus').textContent = 'Этот вариант теперь используется для ' + (src === 'sn' ? 'шона → русский' : 'русский → шона') + '.';
+      };
+      tools.append(say, pick);
+      row.append(tools);
+    }
+    return row;
+  }
+  $('compare').onclick = async () => {
+    if (compareJob) {
+      compareJob.abort();
+      return;
+    }
+    const text = $('input').value.trim();
+    if (!text || !device || !device.compare) return;
+    speechStop();
+    const list = $('compareList');
+    list.replaceChildren();
+    $('comparePanel').hidden = false;
+    const ctrl = new AbortController();
+    compareJob = ctrl;
+    $('compare').textContent = 'Остановить сравнение';
+    controls();
+    $('compareStatus').textContent = 'Перевожу напрямую и через английский…';
+    const src = from,
+      dst = dest();
+    try {
+      await device.compare(text, src, dst, item => list.append(variantRow(item, src, dst, text)), ctrl.signal);
+      $('compareStatus').textContent = 'Готово. Время включает загрузку модели, если её ещё не было в памяти. При повторном сравнении видно чистое время перевода.';
+    } catch (e) {
+      $('compareStatus').textContent = e.name === 'AbortError' ? 'Сравнение остановлено.' : e.message;
+    } finally {
+      if (compareJob === ctrl) {
+        compareJob = null;
+        $('compare').textContent = 'Сравнить варианты перевода';
+        controls();
+      }
+    }
+  };
+  $('compareClose').onclick = () => {
+    if (compareJob) compareJob.abort();
+    $('comparePanel').hidden = true;
+  };
   $('recorded').onplay = () => speechStop();
   window.addEventListener('pagehide', () => {
     invalidate();
@@ -1685,6 +1962,7 @@ dialog p, .fine { color: var(--muted); font-size: .84rem; line-height: 1.5; }
   setResult();
   renderRecording('idle');
   refreshMode();
+  refreshVariants(false);
   prepareModels();
   if (!device) (_window$speechSynthes = window.speechSynthesis) === null || _window$speechSynthes === void 0 || _window$speechSynthes.getVoices();
 })();</script>

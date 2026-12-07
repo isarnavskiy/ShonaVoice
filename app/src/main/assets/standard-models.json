@@ -1,0 +1,171 @@
+{
+ "version": 1,
+ "packs": [
+  {
+   "id": "nllb-1.3b",
+   "kind": "translation",
+   "title": "NLLB 1.3B",
+   "note": "Переводчик NLLB-200 1.3B: шона, английский и русский.",
+   "license": "CC BY-NC 4.0, Meta AI",
+   "files": [
+    {
+     "path": "nllb-1.3b/encoder.onnx",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-encoder.onnx",
+     "bytes": 772227411,
+     "sha256": "31fa7d03a1593162d904d01e719774c8cc50832c0fad88c5fd3c93be0e94053c"
+    },
+    {
+     "path": "nllb-1.3b/decoder.onnx",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-decoder.onnx",
+     "bytes": 1141603646,
+     "sha256": "eb5dd2eb664038d5bc58a4fc675fca42558a854253400c6679a2dd14af606737"
+    },
+    {
+     "path": "nllb-1.3b/config.json",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-config.json",
+     "bytes": 53,
+     "sha256": "0f61e6863db17f08c289ea5aa43219b0e5681e1d7d2fd4639796f80d15edda70"
+    },
+    {
+     "path": "nllb-1.3b/sentencepiece.bpe.model",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-sentencepiece.bpe.model",
+     "bytes": 4852054,
+     "sha256": "14bb8dfb35c0ffdea7bc01e56cea38b9e3d5efcdcb9c251d6b40538e1aab555a"
+    }
+   ]
+  },
+  {
+   "id": "gigaam-ru",
+   "kind": "asr-ru",
+   "title": "GigaAM (Сбер)",
+   "note": "Распознавание русской речи GigaAM v3.",
+   "license": "MIT, Salute Developers",
+   "files": [
+    {
+     "path": "gigaam-ru/model.onnx",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/gigaam-ru.onnx",
+     "bytes": 224721476,
+     "sha256": "f86ebfa0429ced91be6054fc344827e9c6c2572f3c318416cd974b06f66437ec"
+    },
+    {
+     "path": "gigaam-ru/tokens.txt",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/gigaam-ru.tokens.txt",
+     "bytes": 196,
+     "sha256": "17cc514451bcceac9c280068c71502f8448f99e9fb1456b8d0761651fd0392f2"
+    }
+   ]
+  },
+  {
+   "id": "piper-ru-irina",
+   "kind": "voice-ru",
+   "title": "Piper · Ирина",
+   "note": "Нейросетевой русский голос Piper, 22 кГц.",
+   "license": "Piper voice, see rhasspy/piper-voices",
+   "files": [
+    {
+     "path": "piper-ru-irina/model.onnx",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-irina.onnx",
+     "bytes": 63149192,
+     "sha256": "44c31fdb9de753d25380b558effb84f250d98acb2cc0971fea78ec40eda98cdd"
+    },
+    {
+     "path": "piper-ru-irina/tokens.txt",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-irina.tokens.txt",
+     "bytes": 899,
+     "sha256": "da19d3f9a439574f66c072baafced1d1c79f42d8c5981619ea9274a7ab0dbba5"
+    },
+    {
+     "path": "espeak-ng-data.zip",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/espeak-ng-data.zip",
+     "bytes": 9016636,
+     "sha256": "61c74f08a538e1b233830eedc21be366048111aac2f2050c0fcd685a8fab80d7",
+     "unzip": "espeak-ng-data"
+    }
+   ]
+  },
+  {
+   "id": "piper-ru-denis",
+   "kind": "voice-ru",
+   "title": "Piper · Денис",
+   "note": "Нейросетевой русский голос Piper, 22 кГц.",
+   "license": "Piper voice, see rhasspy/piper-voices",
+   "files": [
+    {
+     "path": "piper-ru-denis/model.onnx",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-denis.onnx",
+     "bytes": 63149192,
+     "sha256": "75c9f1117d5e4a620a20cb665408adc0828699f4a7a2eb44a233f8c34096be04"
+    },
+    {
+     "path": "piper-ru-denis/tokens.txt",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-denis.tokens.txt",
+     "bytes": 907,
+     "sha256": "2619c1a9de1bcf928162f40c583caf39368cfd6b2340c7bcad51dc634411ec36"
+    },
+    {
+     "path": "espeak-ng-data.zip",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/espeak-ng-data.zip",
+     "bytes": 9016636,
+     "sha256": "61c74f08a538e1b233830eedc21be366048111aac2f2050c0fcd685a8fab80d7",
+     "unzip": "espeak-ng-data"
+    }
+   ]
+  },
+  {
+   "id": "piper-ru-dmitri",
+   "kind": "voice-ru",
+   "title": "Piper · Дмитрий",
+   "note": "Нейросетевой русский голос Piper, 22 кГц.",
+   "license": "Piper voice, see rhasspy/piper-voices",
+   "files": [
+    {
+     "path": "piper-ru-dmitri/model.onnx",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-dmitri.onnx",
+     "bytes": 63149192,
+     "sha256": "f98e751ed00b34b3e1b09ff8c3a7cfbd620fc24777e500e1605e10e7bbb86ea2"
+    },
+    {
+     "path": "piper-ru-dmitri/tokens.txt",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-dmitri.tokens.txt",
+     "bytes": 907,
+     "sha256": "2619c1a9de1bcf928162f40c583caf39368cfd6b2340c7bcad51dc634411ec36"
+    },
+    {
+     "path": "espeak-ng-data.zip",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/espeak-ng-data.zip",
+     "bytes": 9016636,
+     "sha256": "61c74f08a538e1b233830eedc21be366048111aac2f2050c0fcd685a8fab80d7",
+     "unzip": "espeak-ng-data"
+    }
+   ]
+  },
+  {
+   "id": "piper-ru-ruslan",
+   "kind": "voice-ru",
+   "title": "Piper · Руслан",
+   "note": "Нейросетевой русский голос Piper, 22 кГц.",
+   "license": "Piper voice, see rhasspy/piper-voices",
+   "files": [
+    {
+     "path": "piper-ru-ruslan/model.onnx",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-ruslan.onnx",
+     "bytes": 63149192,
+     "sha256": "3cb25352186ef2ae116f994ca4a06444a07c11187c8aa1c9e3e64aafea99b054"
+    },
+    {
+     "path": "piper-ru-ruslan/tokens.txt",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-ruslan.tokens.txt",
+     "bytes": 921,
+     "sha256": "87c8ef66eae5473ed0cc0366b3964c736ca6c5f676c979522ea31234e47430b9"
+    },
+    {
+     "path": "espeak-ng-data.zip",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/espeak-ng-data.zip",
+     "bytes": 9016636,
+     "sha256": "61c74f08a538e1b233830eedc21be366048111aac2f2050c0fcd685a8fab80d7",
+     "unzip": "espeak-ng-data"
+    }
+   ]
+  }
+ ]
+}

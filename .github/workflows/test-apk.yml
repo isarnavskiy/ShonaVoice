@@ -1,17 +1,21 @@
 name: Test APK
 
-# Builds an installable test APK with all offline models and publishes it on the
-# "test-build" pre-release. The test app ("Shona Voice Test", dev.nikita.voice.offline.test)
+# Builds an installable APK with the built-in models. From main it is published as release
+# v<versionName>, marked latest; from the variants branch on the "test-variants" pre-release. The test app ("Shona Voice Test", dev.nikita.voice.offline.test)
 # installs next to the release app, so its favorites and settings are not touched.
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, claude/project-thread-s7hxv5]
     paths:
       - 'app/**'
       - 'tools/release-pack.json'
+      - 'tools/source-pack-v1.0.4.json'
+      - 'tools/prepare_models.py'
+      - 'tools/variants/fetch_sherpa.sh'
       - 'tools/ci/**'
       - '.github/workflows/test-apk.yml'
+      - 'CHANGELOG.md'
       - '*.gradle.kts'
       - 'gradle/**'
       - 'gradle.properties'
@@ -20,7 +24,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: test-apk
+  group: test-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -57,21 +61,38 @@ jobs:
           rm -rf "$RUNNER_TEMP/source"
           df -h /
 
+      - name: Fetch sherpa-onnx for Piper voices and GigaAM
+        run: tools/variants/fetch_sherpa.sh
+
       - name: Build test APK
         run: ./gradlew --no-daemon :app:assembleDebug
 
-      - name: Publish on the test-build pre-release
+      - name: Publish the release (main) or the test pre-release (other branches)
         run: |
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          NAME="ShonaVoice-Test.apk"
+          if [ "$GITHUB_REF_NAME" = "main" ]; then
+            # Every version from main is a regular release, marked latest, so the README button
+            # (releases/latest/download/ShonaVoice.apk) always downloads the newest one.
+            TAG="v$VERSION"
+            NAME="ShonaVoice.apk"
+            TITLE="Shona Voice $VERSION"
+            CHANGES=$(awk -v v="## $VERSION" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md)
+            FLAGS="--latest"
+          else
+            TAG=test-variants
+            NAME="ShonaVoice-Test.apk"
+            TITLE="Тестовая сборка $VERSION"
+            CHANGES="Сборка из ветки $GITHUB_REF_NAME для проверки до выпуска."
+            FLAGS="--prerelease --latest=false"
+          fi
           mv app/build/outputs/apk/debug/app-debug.apk "$NAME"
           SHA=$(sha256sum "$NAME" | cut -d' ' -f1)
-          NOTES="Тестовая сборка $VERSION-test из ${GITHUB_SHA::7}.
+          NOTES="$CHANGES
 
-          Устанавливается рядом с основным приложением под именем «Shona Voice Test». Избранное и настройки основной версии не затрагиваются. Следующие тестовые сборки обновляются поверх этой.
+          Собрано из ${GITHUB_SHA::7}. Приложение называется «Shona Voice Test» и ставится поверх прежних сборок с GitHub, избранное и настройки сохраняются. Стабильная версия 1.0.4 остаётся рядом и не затрагивается.
 
           SHA-256: \`$SHA\`"
           # Recreate the release so its tag always points at the commit the APK was built from.
-          gh release delete test-build --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
-          gh release create test-build "$NAME" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
-            --title "Тестовая сборка $VERSION" --notes "$NOTES" --target "$GITHUB_SHA"
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$TAG" "$NAME" --repo "$GITHUB_REPOSITORY" $FLAGS \
+            --title "$TITLE" --notes "$NOTES" --target "$GITHUB_SHA"

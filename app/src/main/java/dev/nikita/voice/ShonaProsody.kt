@@ -48,12 +48,8 @@ internal object ShonaProsody {
             if (Character.getType(c) == Character.NON_SPACING_MARK.toInt()) continue
             val letter = if (!preserveSymbols && (c == '’' || c == '‘')) '\'' else c
             if (letter != ' ' && supported(letter)) current.append(letter)
-            else {
-                require(!preserveSymbols || !c.isLetter()) {
-                    "EveryVoice не умеет читать букву «$c». Выберите голос MMS в настройках."
-                }
-                if (current.isNotEmpty() && current.last() != ' ') current.append(' ')
-            }
+            // EveryVoiceText spells unknown letters beforehand; anything left becomes a word break.
+            else if (current.isNotEmpty() && current.last() != ' ') current.append(' ')
         }
         flush(pendingPause)
         if (result.isNotEmpty()) result[result.lastIndex] = result.last().copy(pauseAfterMs = 0)
