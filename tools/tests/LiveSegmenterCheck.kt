@@ -13,9 +13,9 @@ fun main() {
         (9000 * sin(2 * PI * 180 * it / rate) * (0.6 + 0.4 * sin(2 * PI * 3 * it / rate)) + random.nextInt(-60, 60)).toInt().toShort()
     }
     class Chunk(val seconds: Double, val phrases: List<Double>)
-    fun run(vararg parts: ShortArray, minSeconds: Int = 12): List<Chunk> {
+    fun run(vararg parts: ShortArray, minSeconds: Double = 12.0): List<Chunk> {
         val out = mutableListOf<Chunk>()
-        val segmenter = LiveSegmenter(rate, { pcm, marks ->
+        val segmenter = LiveSegmenter(rate, { pcm, marks, _ ->
             out.add(Chunk(pcm.size.toDouble() / rate, marks.map { it.toDouble() / rate }))
         }, minSeconds = minSeconds)
         val all = parts.fold(ShortArray(0)) { a, b -> a + b }
@@ -55,7 +55,7 @@ fun main() {
     }
 
     // A pause in the second half is preferred over a cut in the middle of a word.
-    val breath = run(noise(1.0), *talk(4, 7.5, 0.6), noise(3.0), minSeconds = 40)
+    val breath = run(noise(1.0), *talk(4, 7.5, 0.6), noise(3.0), minSeconds = 40.0)
     check(breath[0].seconds in 15.0..30.0 && breath.sumOf { it.seconds } >= 30.0) { "breath ${breath.map { it.seconds }}" }
 
     // Noise alone and very short clicks produce nothing.
@@ -65,5 +65,31 @@ fun main() {
     // Stopping in the middle of a phrase still delivers it.
     val stopped = run(noise(1.0), speech(2.0))
     check(stopped.size == 1 && stopped[0].seconds >= 2.0) { "stopped ${stopped.map { it.seconds }}" }
+    // Phrase mode of continuous translation: every phrase is its own chunk, so its translation
+    // appears right after the speaker pauses, and each chunk knows where it starts in the stream.
+    fun phrases(vararg parts: ShortArray): List<Pair<Double, Double>> {
+        val out = mutableListOf<Pair<Double, Double>>()
+        val segmenter = LiveSegmenter(rate, { pcm, _, start -> out.add(start.toDouble() / rate to pcm.size.toDouble() / rate) },
+            pauseMs = 600, endPauseMs = 1000, minSeconds = 3.0, maxSeconds = 12)
+        val all = parts.fold(ShortArray(0)) { a, b -> a + b }
+        var i = 0
+        while (i + segmenter.frame <= all.size) { segmenter.push(all, i); i += segmenter.frame }
+        segmenter.flush()
+        return out
+    }
+    val spoken = phrases(noise(1.0), *talk(5, 4.0, 0.8), noise(2.0))
+    check(spoken.size == 5) { "phrase chunks $spoken" }
+    spoken.forEachIndexed { index, (start, length) ->
+        val expected = 1.0 + index * 4.8
+        check(kotlin.math.abs(start - (expected - 0.3)) < 0.15) { "phrase $index starts at $start, expected about ${expected - 0.3}" }
+        check(length in 4.0..5.0) { "phrase $index lasts $length" }
+    }
+    val monologue = phrases(noise(1.0), speech(30.0), noise(2.0))
+    check(monologue.size == 3 && monologue.all { it.second <= 12.4 } && monologue.sumOf { it.second } >= 30.0) { "monologue $monologue" }
+    check(monologue.zipWithNext().all { (a, b) -> kotlin.math.abs(a.first + a.second - b.first) < 0.05 }) { "monologue gaps $monologue" }
+    // A short answer after a one-second pause is not held back to be joined with the next phrase.
+    val answer = phrases(noise(1.0), speech(1.0), noise(1.5), speech(4.0), noise(2.0))
+    check(answer.size == 2 && answer[0].second < 2.0) { "answer $answer" }
+
     println("LiveSegmenter checks passed")
 }

@@ -13,14 +13,28 @@ import java.util.Locale
  */
 internal class TranslationJournal(private val file: File) {
     @Synchronized
-    fun add(at: Long, from: String, to: String, source: String, translation: String, mode: String, variant: String = "") {
+    fun add(at: Long, from: String, to: String, source: String, translation: String, mode: String, variant: String = "",
+            recording: String = "", offsetMs: Long = -1, lengthMs: Long = -1) {
         if (source.isBlank() || translation.isBlank()) return
         val entry = JSONObject().put("at", at).put("from", from).put("to", to)
             .put("source", source.take(4000)).put("translation", translation.take(8000)).put("mode", mode)
         // Which model and route produced the translation, when comparing variants.
         if (variant.isNotBlank()) entry.put("variant", variant.take(200))
+        // Where the phrase is in a saved recording, so it can be played again.
+        if (recording.isNotBlank()) {
+            entry.put("recording", recording.take(64))
+            if (offsetMs >= 0) entry.put("offsetMs", offsetMs)
+            if (lengthMs > 0) entry.put("lengthMs", lengthMs)
+        }
         file.parentFile?.mkdirs()
         file.appendText(entry.toString() + "\n")
+    }
+
+    /** An entry made by the page: {from, to, source, translation, mode, variant?, recording?}. */
+    fun addJson(json: String) {
+        val e = JSONObject(json)
+        add(System.currentTimeMillis(), e.optString("from"), e.optString("to"), e.optString("source"),
+            e.optString("translation"), e.optString("mode", "text"), e.optString("variant"), e.optString("recording"))
     }
 
     /** Newest first. */

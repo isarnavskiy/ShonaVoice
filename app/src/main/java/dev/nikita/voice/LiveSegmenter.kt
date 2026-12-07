@@ -14,21 +14,25 @@ import kotlin.math.log10
  * Inside a chunk, pauses longer than 0.4 s are shortened to 0.4 s and their middles are reported
  * as phrase boundaries, so the chunk can be recognized and translated phrase by phrase.
  * The noise floor adapts to the room.
+ *
+ * Continuous translation uses it in phrase mode (short [minSeconds], [maxSeconds] and pauses), so
+ * every phrase is translated as soon as the speaker pauses. Each chunk carries the stream position
+ * of its first sample, so it can be found and replayed in the saved recording.
  */
 internal class LiveSegmenter(
     private val rate: Int,
-    /** A chunk and the sample offsets of its phrase boundaries. */
-    private val emit: (ShortArray, IntArray) -> Unit,
+    /** A chunk, the sample offsets of its phrase boundaries and the stream position of its first sample. */
+    private val emit: (ShortArray, IntArray, Long) -> Unit,
     private val onSpeech: (Boolean) -> Unit = {},
     pauseMs: Int = 700,
     endPauseMs: Int = 1800,
-    minSeconds: Int = 12,
+    minSeconds: Double = 12.0,
     maxSeconds: Int = 30,
 ) {
     val frame = (rate / 50).coerceAtLeast(1)
     private val pauseFrames = pauseMs / 20
     private val endPauseFrames = endPauseMs / 20
-    private val minFrames = minSeconds * 50
+    private val minFrames = (minSeconds * 50).toInt()
     private val maxFrames = maxSeconds * 50
     private val prerollFrames = 15
     private val tailFrames = 15
@@ -46,13 +50,31 @@ internal class LiveSegmenter(
     private var run = 0
     private var floor = Double.NaN
     private var speaking = false
+    private var consumed = 0L // Frames pushed since the start of the stream.
+    private var chunkStart = 0L // Stream frame where the current chunk starts.
+
+    /** Chunks emitted so far. A draft made from [snapshot] belongs to the chunk with this number. */
+    @Volatile var emitted = 0
+        private set
 
     /** Seconds of audio in the chunk being recorded, 0 between chunks. */
     @Volatile var chunkSeconds = 0.0
         private set
 
+    /**
+     * The audio of the chunk being recorded and its number (see [emitted]), or null between chunks
+     * or before [minSeconds] of it is recorded. Used for a draft recognition while the speaker talks.
+     */
+    @Synchronized
+    fun snapshot(minSeconds: Double): Pair<ShortArray, Int>? {
+        if (!inSegment || frames < minSeconds * 50) return null
+        return samples.copyOfRange(0, frames * frame) to emitted
+    }
+
     /** Accepts exactly [frame] samples. */
+    @Synchronized
     fun push(chunk: ShortArray, offset: Int = 0) {
+        consumed++
         val db = level(chunk, offset)
         floor = when {
             floor.isNaN() -> db
@@ -67,6 +89,7 @@ internal class LiveSegmenter(
             append(chunk, offset, db)
             if (run >= startFrames) {
                 inSegment = true
+                chunkStart = consumed - frames
                 voiced = run
                 silence = 0
                 boundaries.clear()
@@ -94,8 +117,10 @@ internal class LiveSegmenter(
             // Continuous speech: prefer a breath pause in the second half, else the quietest moment.
             val pause = boundaries.lastOrNull { it >= frames / 2 && it < frames - 10 }
             val cut = pause ?: quietestCut()
-            emit(samples.copyOfRange(0, cut * frame), offsets(cut))
+            emit(samples.copyOfRange(0, cut * frame), offsets(cut), chunkStart * frame)
+            emitted++
             val remainder = frames - cut
+            chunkStart = consumed - remainder
             val later = boundaries.filter { it > cut }.map { it - cut }
             shift(cut)
             frames = remainder
@@ -107,6 +132,7 @@ internal class LiveSegmenter(
     }
 
     /** Emits the chunk in progress, if it contains speech. */
+    @Synchronized
     fun flush() {
         if (inSegment) finish(endOfSpeech())
         frames = 0
@@ -128,7 +154,8 @@ internal class LiveSegmenter(
     private fun offsets(end: Int): IntArray = boundaries.filter { it in 1 until end }.map { it * frame }.toIntArray()
 
     private fun finish(keep: Int) {
-        if (voiced >= minVoicedFrames) emit(samples.copyOfRange(0, keep * frame), offsets(keep))
+        if (voiced >= minVoicedFrames) emit(samples.copyOfRange(0, keep * frame), offsets(keep), chunkStart * frame)
+        emitted++
         frames = 0
         inSegment = false
         voiced = 0

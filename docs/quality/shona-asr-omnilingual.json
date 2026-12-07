@@ -1,0 +1,97 @@
+{
+ "version": 1,
+ "question": "Can Omnilingual ASR CTC (Meta, 2025, sherpa-onnx int8 packaging) replace MMS-1B with the Shona prior?",
+ "answer": "No. On the same 32 FLEURS sn_zw test recordings both Omnilingual models make more word and character errors than the shipped MMS recognizer.",
+ "dataset": "Google FLEURS sn_zw test, the 32 recordings listed in docs/quality/shona-asr.json (audio from https://storage.googleapis.com/xtreme_translations/FLEURS102/sn_zw.tar.gz)",
+ "baseline": "MMS-1B-all with the Shona adapter and the production CtcDecoder with the Shona prior (candidate_* counts in docs/quality/shona-asr.json)",
+ "models": {
+  "sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12.tar.bz2",
+  "sherpa-onnx-omnilingual-asr-1600-languages-1B-ctc-int8-2025-11-12": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-omnilingual-asr-1600-languages-1B-ctc-int8-2025-11-12.tar.bz2"
+ },
+ "runtime": "sherpa-onnx 1.12.29 Python, greedy CTC, 2 threads, Linux x86-64 CPU",
+ "reproduce": "python tools/eval_omnilingual_asr.py /data/sn_zw MODEL_DIR... --splits test",
+ "results": {
+  "sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12": {
+   "words": 404,
+   "chars": 3357,
+   "mms_word_errors": 93,
+   "mms_char_errors": 159,
+   "word_errors": 186,
+   "char_errors": 290,
+   "seconds": 312.17999999999995,
+   "compute": 29.05650117399972,
+   "wer": 0.4604,
+   "cer": 0.0864,
+   "mms_wer": 0.2302,
+   "mms_cer": 0.0474,
+   "real_time_factor": 0.0931,
+   "samples": [
+    {
+     "reference": "rakagara pamusoro perimwe remakomo kumaodzanyemba kwemecca bako iri rakapatsanurwa kunyika yese",
+     "omnilingual": "rakagara pamusoro perimwe rimakoma kumaodza nyemba kwemeka bako iri rakapatsanurwa kunyika yese"
+    },
+    {
+     "reference": "iyi inodaidzwa kunzi ph yekemikari unogona kuita chiratidziro uchishandisa muto wekabhiji tsvuku",
+     "omnilingual": "iyi inodaidzwa kunzi ph yekemicari inogona kuita chiratedziro uchishandisa muto wekabijitzvuku"
+    },
+    {
+     "reference": "mapoka eshumba anenge ane kubva imwe kusvika tatu rume zvichibatana ne hadzi nezvimbwanana zvinosvika makumi matatu",
+     "omnilingual": "mapoka eshumba anenge anekubvuma kusvika tadurumi zvichibatana nehadzi nezvimvanana zvinosvika makumi matato"
+    },
+    {
+     "reference": "vane zvokudya zvekunwa nezvinovaraidza vaenzi kuti varambe vachifara uye kuti varambe vari panzvimbo yacho",
+     "omnilingual": "vane zvokudya zvekundwa nezinovaraidza vaenzi varambe vachifara uye kuti varambe varepanzikwa yazvo"
+    },
+    {
+     "reference": "haana kutaura mafiga ekuderedzwa akataura kuti zvaizogadzirwa maringe nehupfumi hwenyika yechina",
+     "omnilingual": "haana kutaura mafiga ekuderedzwa akataura kuti zvaizogadzirwa maringe nehupfumi hwenyika yechina"
+    },
+    {
+     "reference": "vatori vemufananidzo vacho vakazotora nzvimbo yechembere nekuti yaida kuenda kuchimbuzi mendoza akapfurwa nepfuti",
+     "omnilingual": "vatori vemufananidzo vacho vakazotora nzvimbo yechembere nekuti yaida kuenda kuchimbuzi mendoza akapfurwa nepfuti"
+    }
+   ]
+  },
+  "sherpa-onnx-omnilingual-asr-1600-languages-1B-ctc-int8-2025-11-12": {
+   "words": 404,
+   "chars": 3357,
+   "mms_word_errors": 93,
+   "mms_char_errors": 159,
+   "word_errors": 117,
+   "char_errors": 183,
+   "seconds": 312.17999999999995,
+   "compute": 49.33150397700001,
+   "wer": 0.2896,
+   "cer": 0.0545,
+   "mms_wer": 0.2302,
+   "mms_cer": 0.0474,
+   "real_time_factor": 0.158,
+   "samples": [
+    {
+     "reference": "rakagara pamusoro perimwe remakomo kumaodzanyemba kwemecca bako iri rakapatsanurwa kunyika yese",
+     "omnilingual": "rakagara pamusoro perimwe rimakoma kumaodzanyemba kwemeka bako iri rakapatsanirwa kunyika yese"
+    },
+    {
+     "reference": "iyi inodaidzwa kunzi ph yekemikari unogona kuita chiratidziro uchishandisa muto wekabhiji tsvuku",
+     "omnilingual": "iyi inodaidzwa kunzi ph yekemicar inogona kuita chiratidziro uchishandisa muto wekabhiditvuku"
+    },
+    {
+     "reference": "mapoka eshumba anenge ane kubva imwe kusvika tatu rume zvichibatana ne hadzi nezvimbwanana zvinosvika makumi matatu",
+     "omnilingual": "mapoka eshumba anenge ane kubvuma kusvika tatu rume zvichibatana nehadzi nezvimbanana zvinosvika makumi matatu"
+    },
+    {
+     "reference": "vane zvokudya zvekunwa nezvinovaraidza vaenzi kuti varambe vachifara uye kuti varambe vari panzvimbo yacho",
+     "omnilingual": "vane zvokudya zvekunwa nezvinovaraidza vaanzi varambe vachifara uye kuti varambe vari panzibo yazho"
+    },
+    {
+     "reference": "haana kutaura mafiga ekuderedzwa akataura kuti zvaizogadzirwa maringe nehupfumi hwenyika yechina",
+     "omnilingual": "haana kutaura mafiga ekuderedzwa akataura kuti zvaizogadzirwa maringe nehupfumi hwenyika yechina"
+    },
+    {
+     "reference": "vatori vemufananidzo vacho vakazotora nzvimbo yechembere nekuti yaida kuenda kuchimbuzi mendoza akapfurwa nepfuti",
+     "omnilingual": "vatori vemufananidzo vacho vakazotora nzvimbo yechembere nekuti yaida kuenda kuchimbuzi mendoza akapfuurwa nepfuti"
+    }
+   ]
+  }
+ }
+}
