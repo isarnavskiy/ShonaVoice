@@ -212,6 +212,72 @@ jobs:
             "$id-encoder.onnx" "$id-decoder.onnx" "$id-config.json" "$id-sentencepiece.bpe.model" "check-$id.txt"
           gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber "pack-$id.json"
 
+  nllb-int4-arm:
+    # 1.10.0's INT4 decoders crashed phones while loading: ONNX Runtime on ARM64 does not see 4-bit weights
+    # that merge_decoders moved out of the decoder branches (microsoft/onnxruntime#31141). This rewrites the
+    # published decoders with branch-local weights under new names, so 1.10.0 keeps its old files.
+    needs: [release, nllb-variants]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        id: [nllb-600m-int4, nllb-1.3b-int4]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check whether the fixed decoder is already published
+        id: skip
+        run: |
+          if [ "${{ inputs.force }}" != "true" ] && gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" --json assets \
+               -q '.assets[].name' | grep -qx '${{ matrix.id }}-decoder-arm.onnx'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.skip.outputs.skip != 'true'
+        with:
+          python-version: '3.11'
+      - name: Rewrite the decoder and check it translates the same
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          pip install --quiet "onnx==1.17.0" "onnxruntime==1.22.0" sentencepiece sacrebleu "numpy<2"
+          id="${{ matrix.id }}"
+          mkdir -p "work/$id"
+          for f in encoder.onnx decoder.onnx config.json sentencepiece.bpe.model; do
+            gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$id-$f" --output "work/$id/$f"
+          done
+          python tools/variants/build_nllb_large.py --fix-decoder "work/$id/decoder.onnx" "work/$id-decoder-arm.onnx"
+          mv "work/$id-decoder-arm.onnx" "work/$id/decoder.onnx"
+          python tools/variants/check_nllb.py "$id=work/$id" | tee "work/check-$id-arm.txt"
+      - name: Publish
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          id="${{ matrix.id }}"
+          cd work
+          cp "$id/decoder.onnx" "$id-decoder-arm.onnx"
+          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "pack-$id.json"
+          python3 - "$id" <<'EOF'
+          import hashlib, json, sys
+          from pathlib import Path
+          pack_id = sys.argv[1]
+          path = Path(f"pack-{pack_id}.json")
+          packs = json.loads(path.read_text())
+          data = Path(f"{pack_id}-decoder-arm.onnx")
+          digest = hashlib.sha256()
+          with data.open("rb") as f:
+              for block in iter(lambda: f.read(1 << 20), b""):
+                  digest.update(block)
+          for pack in packs:
+              for entry in pack["files"]:
+                  if entry["path"] == f"{pack_id}/decoder.onnx":
+                      entry["url"] = entry["url"].rsplit("/", 1)[0] + "/" + data.name
+                      entry["bytes"] = data.stat().st_size
+                      entry["sha256"] = digest.hexdigest()
+          path.write_text(json.dumps(packs, ensure_ascii=False, indent=2) + "\n")
+          print(json.dumps(packs, ensure_ascii=False, indent=1))
+          EOF
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber "$id-decoder-arm.onnx" "check-$id-arm.txt"
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber "pack-$id.json"
+
   nllb-compare:
     # All four translators on the same phrases: chrF against references and milliseconds per token.
     needs: [release, nllb, nllb-variants]
@@ -350,7 +416,7 @@ jobs:
             whisper-tiny-decoder.int8.onnx whisper-tiny-tokens.txt
 
   catalog:
-    needs: [release, nllb, nllb-variants, voices]
+    needs: [release, nllb, nllb-variants, nllb-int4-arm, voices]
     if: always() && needs.release.result == 'success'
     runs-on: ubuntu-latest
     steps:
