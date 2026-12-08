@@ -86,11 +86,24 @@ internal object ModelCache {
         return use(file.canonicalPath, bytes, { open(file, configure) }, body)
     }
 
-    fun open(file: File, configure: (OrtSession.SessionOptions) -> Unit): OrtSession =
-        OrtSession.SessionOptions().use { options ->
-            configure(options)
-            OrtEnvironment.getEnvironment().createSession(file.absolutePath, options)
+    /**
+     * Holds the path of the model being loaded while ONNX Runtime creates its session. A native crash
+     * there (it cannot be caught) leaves the file behind, so the next launch knows which model to skip.
+     */
+    @Volatile var loadingMarker: File? = null
+
+    fun open(file: File, configure: (OrtSession.SessionOptions) -> Unit): OrtSession {
+        val marker = loadingMarker
+        runCatching { marker?.writeText(file.canonicalPath) }
+        try {
+            return OrtSession.SessionOptions().use { options ->
+                configure(options)
+                OrtEnvironment.getEnvironment().createSession(file.absolutePath, options)
+            }
+        } finally {
+            marker?.delete()
         }
+    }
 
     /**
      * Load a model ahead of time when it fits without evicting anything. Returns false when it was

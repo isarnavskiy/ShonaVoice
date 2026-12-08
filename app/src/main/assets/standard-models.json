@@ -50,9 +50,9 @@
     },
     {
      "path": "nllb-600m-int4/decoder.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-600m-int4-decoder.onnx",
-     "bytes": 660789131,
-     "sha256": "ecac24f970b1635287eff3d1c4b4ab18529e928b792d1ec043e610975ff47b3a"
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-600m-int4-decoder-arm.onnx",
+     "bytes": 770899367,
+     "sha256": "69b688307f641f21ca12ff489a6156ba2a23cbb716acb50dace764f2e5f7d0bc"
     },
     {
      "path": "nllb-600m-int4/config.json",
@@ -118,9 +118,9 @@
     },
     {
      "path": "nllb-1.3b-int4/decoder.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-int4-decoder.onnx",
-     "bytes": 914649010,
-     "sha256": "0d6634a3ddc08c0ff1a5caaba67e670a4c40a221b9fa6f6221d00acd1c741eb9"
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-int4-decoder-arm.onnx",
+     "bytes": 1260698607,
+     "sha256": "dfe526cd41160e6e93316bd92f75df08d9c66464b89d18510c73b044042845f9"
     },
     {
      "path": "nllb-1.3b-int4/config.json",

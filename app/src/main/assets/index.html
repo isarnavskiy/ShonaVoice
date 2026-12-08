@@ -3234,11 +3234,11 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     const wanted = loadPreference('translator', variantDefaults.translator);
     select.replaceChildren();
     for (const pack of packs) {
-      const item = new Option(pack.title + ' · ' + megabytes(pack.bytes) + (pack.ready ? '' : ' · не скачана'), pack.id);
-      item.disabled = !pack.ready;
+      const item = new Option(pack.title + ' · ' + megabytes(pack.bytes) + (pack.broken ? ' · не загружается' : pack.ready ? '' : ' · не скачана'), pack.id);
+      item.disabled = !pack.ready || !!pack.broken;
       select.append(item);
     }
-    const ready = packs.filter(pack => pack.ready).map(pack => pack.id);
+    const ready = packs.filter(pack => pack.ready && !pack.broken).map(pack => pack.id);
     select.value = ready.includes(wanted) ? wanted : ready.includes(variantDefaults.translator) ? variantDefaults.translator : ready[0] || variantDefaults.translator;
     effectiveVariants.translator = select.value || variantDefaults.translator;
     const chosen = packs.find(pack => pack.id === effectiveVariants.translator);
@@ -3272,7 +3272,14 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
       row.append(b);
       return b;
     };
-    if (pack.downloading) button('Остановить', () => device.downloadAction('cancel', pack.id));
+    if (pack.broken) {
+      button('Попробовать снова', () => {
+        device.downloadAction('unbreak', pack.id);
+        refreshVariants();
+      });
+      const del = button('Удалить', () => {}, 'trash');
+      confirmTwice(del, 'Точно удалить? Нажмите ещё раз', () => device.downloadAction('delete', pack.id));
+    } else if (pack.downloading) button('Остановить', () => device.downloadAction('cancel', pack.id));
     else if (!pack.ready) button((pack.error ? 'Повторить' : 'Скачать') + ' · ' + megabytes(pack.bytes), () => device.downloadAction('download', pack.id), 'download');
     else {
       if (pack.id !== effectiveVariants.translator) button('Выбрать', () => {
@@ -3302,7 +3309,11 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
         note.textContent = pack.note;
         box.insertBefore(note, box.children[1]);
       }
-      if (pack.ready && pack.id === effectiveVariants.translator) box.querySelector('p:last-of-type').textContent = 'Выбрана. Скачана, работает без интернета.';
+      if (pack.broken) {
+        const status = box.querySelector('p:last-of-type');
+        status.textContent = 'Отключена: приложение закрылось, когда загружало эту модель. Сейчас переводит ' + (variantInfo.translator || 'NLLB 1.3B') + '.';
+        status.className = 'pack-error';
+      } else if (pack.ready && pack.id === effectiveVariants.translator) box.querySelector('p:last-of-type').textContent = 'Выбрана. Скачана, работает без интернета.';
       box.append(packActions(pack));
       list.append(box);
     }
@@ -4130,16 +4141,16 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
         size = document.createElement('small');
       box.type = 'checkbox';
       box.value = pack.id;
-      box.disabled = !pack.ready || busy;
-      box.checked = pack.ready && !modelsUnchecked.has(pack.id);
+      box.disabled = !pack.ready || !!pack.broken || busy;
+      box.checked = pack.ready && !pack.broken && !modelsUnchecked.has(pack.id);
       box.onchange = () => {
         if (box.checked) modelsUnchecked.delete(pack.id);
         else modelsUnchecked.add(pack.id);
         renderModelsDialog();
       };
-      label.dataset.ready = String(!!pack.ready);
+      label.dataset.ready = String(!!pack.ready && !pack.broken);
       name.textContent = pack.title;
-      size.textContent = megabytes(pack.bytes) + (pack.downloading ? ' · скачивается ' + Math.floor(100 * (pack.received || 0) / Math.max(1, pack.bytes)) + ' %' : pack.ready ? '' : ' · не скачана');
+      size.textContent = megabytes(pack.bytes) + (pack.broken ? ' · не загружается' : pack.downloading ? ' · скачивается ' + Math.floor(100 * (pack.received || 0) / Math.max(1, pack.bytes)) + ' %' : pack.ready ? '' : ' · не скачана');
       label.append(box, name, size);
       pick.append(label);
     }
@@ -4149,7 +4160,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     $('modelsMissing').textContent = downloading ? 'Модели скачиваются. Когда загрузка закончится, их можно будет отметить.' :
       'Не скачаны: ' + missing.map(pack => pack.title).join(', ') + ' (' + megabytes(missing.reduce((n, pack) => n + pack.bytes, 0)) + ').';
     $('modelsGetAll').hidden = !missing.length || downloading;
-    const chosen = packs.filter(pack => pack.ready && !modelsUnchecked.has(pack.id));
+    const chosen = packs.filter(pack => pack.ready && !pack.broken && !modelsUnchecked.has(pack.id));
     $('modelsStart').hidden = busy;
     $('modelsStart').disabled = !chosen.length;
     $('modelsStart').textContent = run.results.length ? 'Сравнить заново' : chosen.length > 1 ? 'Сравнить ' + chosen.length + ' ' + plural(chosen.length, 'модель', 'модели', 'моделей') : 'Проверить модель';
@@ -4264,7 +4275,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
       return;
     }
     speechStop();
-    const models = translatorPacks().filter(pack => pack.ready && !modelsUnchecked.has(pack.id)).map(pack => pack.id);
+    const models = translatorPacks().filter(pack => pack.ready && !pack.broken && !modelsUnchecked.has(pack.id)).map(pack => pack.id);
     if (!models.length) return;
     const controller = new AbortController();
     modelsJob = { controller };

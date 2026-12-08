@@ -171,16 +171,49 @@ def int8_output_layer(model):
     return changed
 
 
+def local_nbits_weights(model):
+    """Give every MatMulNBits inside a branch of the merged decoder its own copy of its weights.
+
+    merge_decoders moves weights shared by both branches into the main graph. ONNX Runtime on ARM64
+    (accuracy_level 4, KleidiAI) prepacks MatMulNBits weights when the session is created and does not
+    see initializers of the enclosing graph there: the phone crashes with a null pointer while loading
+    the model (microsoft/onnxruntime#31141). Weights local to the branch are seen. The copy costs the
+    size of the 4-bit layers once more (about 100 MB for 600M, 200 MB for 1.3B). Returns the count.
+    """
+    main = model.graph
+    outer = {t.name: t for t in main.initializer}
+    copied = 0
+    for node in main.node:
+        for attribute in node.attribute:
+            if attribute.type != onnx.AttributeProto.GRAPH:
+                continue
+            branch = attribute.g
+            local = {t.name for t in branch.initializer}
+            for n in branch.node:
+                if n.op_type != "MatMulNBits":
+                    continue
+                for name in n.input[1:]:
+                    if name and name in outer and name not in local:
+                        tensor = onnx.TensorProto()
+                        tensor.CopyFrom(outer[name])
+                        branch.initializer.append(tensor)
+                        local.add(name)
+                        copied += 1
+    return copied
+
+
 def drop_unused_initializers(model):
     """Remove weights no node reads any more, such as the float output layer replaced by INT8."""
     graph = model.graph
     used = {o.name for o in graph.output}
-    stack = [graph]
+    stack = [(graph, set())]
     while stack:
-        g = stack.pop()
+        g, shadowed = stack.pop()
+        # A branch's own initializer hides the main graph's tensor of the same name.
+        hidden = shadowed | ({t.name for t in g.initializer} if g is not graph else set())
         for n in g.node:
-            used.update(n.input)
-            stack.extend(a.g for a in n.attribute if a.type == onnx.AttributeProto.GRAPH)
+            used.update(i for i in n.input if i not in hidden)
+            stack.extend((a.g, hidden) for a in n.attribute if a.type == onnx.AttributeProto.GRAPH)
     kept = [t for t in graph.initializer if t.name in used]
     dropped = len(graph.initializer) - len(kept)
     del graph.initializer[:]
@@ -216,10 +249,20 @@ def beam_outputs(model):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bits", type=int, choices=(8, 4), default=8)
+    parser.add_argument("--fix-decoder", action="store_true",
+                        help="only rewrite an already built decoder.onnx (EXPORT) into OUT with branch-local 4-bit weights")
     parser.add_argument("export")
     parser.add_argument("out")
     args = parser.parse_args()
     export, out = Path(args.export), Path(args.out)
+    if args.fix_decoder:
+        model = onnx.load(str(export))
+        print(f"Copied {local_nbits_weights(model)} 4-bit weight(s) into the decoder branches", flush=True)
+        print(f"Dropped {drop_unused_initializers(model)} unused weight(s)", flush=True)
+        onnx.checker.check_model(model, full_check=False)
+        onnx.save(model, str(out))
+        print(out, out.stat().st_size, flush=True)
+        return
     out.mkdir(parents=True, exist_ok=True)
     work = out.parent / (out.name + "-work")
     work.mkdir(exist_ok=True)
@@ -262,6 +305,7 @@ def finish(export: Path, out: Path, work: Path):
     model = onnx.load(str(work / "decoder-int8.onnx"))
     changed = int8_output_layer(model)
     print(f"INT8 output layer in {changed} graph(s)", flush=True)
+    print(f"Copied {local_nbits_weights(model)} 4-bit weight(s) into the decoder branches", flush=True)
     print(f"Dropped {drop_unused_initializers(model)} unused weight(s)", flush=True)
     beam_outputs(model)
     onnx.checker.check_model(model, full_check=False)
