@@ -3,6 +3,7 @@ name: Test models
 # Prepares the optional models that the test build can download for comparison and publishes
 # them on the "test-models" pre-release, with catalog.json describing every pack:
 #   - NLLB-200 distilled 1.3B, INT8, in the app's translator layout (exported here from Meta's weights)
+#   - NLLB-200 distilled 600M INT8 and INT4, 1.3B INT4: the translators the app lets you choose and compare
 #   - Russian Piper voices (sherpa-onnx packaging) and their shared espeak-ng data
 #   - GigaAM Russian speech recognition (sherpa-onnx packaging)
 # Each job skips its work when its packs are already published, unless "force" is set.
@@ -14,7 +15,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [claude/project-thread-s7hxv5]
+    branches: [claude/project-thread-s7hxv5, claude/project-thread-cfjgni]
     paths:
       - 'tools/variants/**'
       - '.github/workflows/test-models.yml'
@@ -127,6 +128,123 @@ jobs:
             nllb-1.3b-encoder.onnx nllb-1.3b-decoder.onnx nllb-1.3b-config.json nllb-1.3b-sentencepiece.bpe.model nllb-check.txt
           gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber pack-nllb.json
 
+  nllb-variants:
+    # The other translators to choose from in settings, built the same way as the 1.3B INT8 model.
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: nllb-600m-int8
+            model: facebook/nllb-200-distilled-600M
+            bits: 8
+            title: "NLLB 600M · INT8"
+            note: "Меньшая модель NLLB в 8 битах. Примерно вдвое быстрее 1.3B и занимает вдвое меньше памяти, но ошибается чаще."
+          - id: nllb-600m-int4
+            model: facebook/nllb-200-distilled-600M
+            bits: 4
+            title: "NLLB 600M · INT4"
+            note: "Меньшая модель NLLB в 4 битах. Самая лёгкая и быстрая, для слабых телефонов. Качество ниже, чем у INT8."
+          - id: nllb-1.3b-int4
+            model: facebook/nllb-200-distilled-1.3B
+            bits: 4
+            title: "NLLB 1.3B · INT4"
+            note: "Большая модель NLLB в 4 битах. Почти как 1.3B INT8 по качеству, но меньше по размеру и памяти."
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check whether the pack is already published
+        id: skip
+        run: |
+          if [ "${{ inputs.force }}" != "true" ] && gh release view "$RELEASE" --repo "$GITHUB_REPOSITORY" --json assets \
+               -q '.assets[].name' | grep -qx 'pack-${{ matrix.id }}.json'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Free disk space and add swap
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL "$AGENT_TOOLSDIRECTORY/CodeQL" || true
+          sudo docker image prune --all --force || true
+          sudo swapoff -a || true
+          sudo fallocate -l 24G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile && sudo swapon /mnt/swapfile
+          sudo mkdir -p /mnt/work && sudo chown -R "$USER" /mnt/work
+          free -g; df -h / /mnt
+      - uses: actions/setup-python@v5
+        if: steps.skip.outputs.skip != 'true'
+        with:
+          python-version: '3.11'
+      - name: Install the exporter
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          pip install --quiet --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.5.1+cpu" \
+            "transformers==4.46.3" "optimum[exporters]==1.23.3" "onnx==1.17.0" "onnxruntime==1.22.0" \
+            "accelerate==1.1.1" sentencepiece sacrebleu "numpy<2"
+      - name: Export ${{ matrix.model }} to ONNX
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          optimum-cli export onnx --model "${{ matrix.model }}" --task text2text-generation-with-past \
+            --no-post-process /mnt/work/export
+          rm -rf ~/.cache/huggingface
+          ls -la /mnt/work/export; df -h /mnt
+      - name: Quantize to ${{ matrix.bits }} bits and convert to the app's layout
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          python tools/variants/build_nllb_large.py --bits ${{ matrix.bits }} /mnt/work/export /mnt/work/out/${{ matrix.id }}
+          rm -rf /mnt/work/export
+      - name: Check the model translates
+        if: steps.skip.outputs.skip != 'true'
+        run: python tools/variants/check_nllb.py "${{ matrix.id }}=/mnt/work/out/${{ matrix.id }}" | tee /mnt/work/out/check-${{ matrix.id }}.txt
+      - name: Publish
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          cd /mnt/work/out
+          id="${{ matrix.id }}"
+          for f in encoder.onnx decoder.onnx config.json sentencepiece.bpe.model; do cp -l "$id/$f" "$id-$f"; done
+          python "$GITHUB_WORKSPACE/tools/variants/make_pack.py" "pack-$id.json" --id "$id" --kind translation \
+            --title "${{ matrix.title }}" --license "CC BY-NC 4.0, Meta AI" --optional --note "${{ matrix.note }}" \
+            "$id-encoder.onnx=$id-encoder.onnx=$id/encoder.onnx" \
+            "$id-decoder.onnx=$id-decoder.onnx=$id/decoder.onnx" \
+            "$id-config.json=$id-config.json=$id/config.json" \
+            "$id-sentencepiece.bpe.model=$id-sentencepiece.bpe.model=$id/sentencepiece.bpe.model"
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$id-encoder.onnx" "$id-decoder.onnx" "$id-config.json" "$id-sentencepiece.bpe.model" "check-$id.txt"
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber "pack-$id.json"
+
+  nllb-compare:
+    # All four translators on the same phrases: chrF against references and milliseconds per token.
+    needs: [release, nllb, nllb-variants]
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download the published translators
+        run: |
+          sudo mkdir -p /mnt/work && sudo chown -R "$USER" /mnt/work
+          cd /mnt/work
+          for id in nllb-600m-int4 nllb-600m-int8 nllb-1.3b-int4 nllb-1.3b; do
+            mkdir -p "$id"
+            for f in encoder.onnx decoder.onnx config.json sentencepiece.bpe.model; do
+              gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$id-$f" --output "$id/$f" || rm -rf "$id"
+              [ -d "$id" ] || break
+            done
+          done
+          ls -la /mnt/work/*
+      - name: Compare
+        run: |
+          pip install --quiet "onnxruntime==1.22.0" sentencepiece sacrebleu "numpy<2"
+          args=""
+          for pair in "600M-INT4=nllb-600m-int4" "600M-INT8=nllb-600m-int8" "1.3B-INT4=nllb-1.3b-int4" "1.3B-INT8=nllb-1.3b"; do
+            [ -d "/mnt/work/${pair#*=}" ] && args="$args ${pair%%=*}=/mnt/work/${pair#*=}"
+          done
+          python tools/variants/check_nllb.py $args | tee nllb-compare.txt
+          gh release upload "$RELEASE" --repo "$GITHUB_REPOSITORY" --clobber nllb-compare.txt
+
   voices:
     needs: release
     runs-on: ubuntu-latest
@@ -232,21 +350,22 @@ jobs:
             whisper-tiny-decoder.int8.onnx whisper-tiny-tokens.txt
 
   catalog:
-    needs: [release, nllb, voices]
+    needs: [release, nllb, nllb-variants, voices]
     if: always() && needs.release.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Merge the published packs into catalog.json
         run: |
           mkdir parts && cd parts
-          for p in pack-nllb.json pack-voices.json; do
+          for p in pack-nllb.json pack-nllb-600m-int8.json pack-nllb-600m-int4.json pack-nllb-1.3b-int4.json pack-voices.json; do
             gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$p" || true
           done
           python3 - <<'EOF'
           import json
           from pathlib import Path
           packs = []
-          for name in ("pack-nllb.json", "pack-voices.json"):
+          for name in ("pack-nllb.json", "pack-nllb-600m-int8.json", "pack-nllb-600m-int4.json",
+                       "pack-nllb-1.3b-int4.json", "pack-voices.json"):
               if Path(name).is_file():
                   packs += json.loads(Path(name).read_text())
           Path("catalog.json").write_text(json.dumps({"version": 1, "packs": packs}, ensure_ascii=False, indent=2) + "\n")

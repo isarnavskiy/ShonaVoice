@@ -9,10 +9,16 @@ The app (Nllb.kt) expects, in one folder:
 Weights are quantized to INT8 like the built-in 600M model. The output layer multiplies the INT8
 vocabulary matrix directly (MatMulInteger) instead of dequantizing it on every step.
 
+With --bits 4 the matrices of every layer are stored in 4 bits (MatMulNBits, blocks of 32 values with
+their own scale, INT8 arithmetic on the phone). The embeddings and the output layer stay INT8: they
+decide which words come out, and 4 bits there costs the most quality for the least space.
+
     optimum-cli export onnx --model facebook/nllb-200-distilled-1.3B --task text2text-generation-with-past \
         --no-post-process export/
     python tools/variants/build_nllb_large.py export/ out/nllb-1.3b
+    python tools/variants/build_nllb_large.py --bits 4 export/ out/nllb-1.3b-int4
 """
+import argparse
 import json
 import shutil
 import sys
@@ -37,6 +43,37 @@ def quantize(source: Path, target: Path):
     )
 
 
+def quantize4(source: Path, target: Path, work: Path):
+    """INT4 MatMulNBits for the layers, then INT8 for the embeddings (Gather). The output layer is left
+    in float here; int8_output_layer turns it into MatMulInteger after merging."""
+    from onnxruntime.quantization import QuantFormat
+    from onnxruntime.quantization.matmul_nbits_quantizer import DefaultWeightOnlyQuantConfig, MatMulNBitsQuantizer
+
+    model = onnx.load(str(source))
+    exclude = [n.name for n in model.graph.node if "lm_head" in n.name]
+    config = DefaultWeightOnlyQuantConfig(block_size=32, is_symmetric=True, accuracy_level=4,
+                                          quant_format=QuantFormat.QOperator, op_types_to_quantize=("MatMul",))
+    quantizer = MatMulNBitsQuantizer(model, nodes_to_exclude=exclude, algo_config=config)
+    quantizer.process()
+    nbits = work / (target.stem + "-nbits.onnx")
+    # The float embeddings and output layer can still exceed protobuf's 2 GB limit at this point.
+    quantizer.model.save_model_to_file(str(nbits), use_external_data_format=True)
+    del model, quantizer
+    count = sum(1 for n in onnx.load(str(nbits), load_external_data=False).graph.node if n.op_type == "MatMulNBits")
+    print(f"{source.name}: {count} MatMulNBits", flush=True)
+    quantize_dynamic(
+        str(nbits), str(target),
+        op_types_to_quantize=["Gather"],
+        weight_type=QuantType.QInt8,
+        per_channel=False,
+        reduce_range=False,
+        extra_options={"EnableSubgraph": True},
+    )
+    for f in list(work.iterdir()):
+        if f.name.startswith(nbits.name):
+            f.unlink()
+
+
 def initializers(graph):
     return {t.name: t for t in graph.initializer}
 
@@ -59,6 +96,10 @@ def int8_output_layer(model):
         return added[key]
 
     def quantize_float(weight, transpose):
+        # Both branches of the merged decoder share one output matrix: quantize it once.
+        key = (weight.name, transpose)
+        if key in added:
+            return added[key]
         array = numpy_helper.to_array(weight).astype(np.float32)
         if transpose:
             array = array.T
@@ -70,7 +111,8 @@ def int8_output_layer(model):
             numpy_helper.from_array(np.array(scale, dtype=np.float32), base + "_scale"),
             numpy_helper.from_array(np.array(0, dtype=np.int8), base + "_zero"),
         ])
-        return base, base + "_scale", base + "_zero"
+        added[key] = (base, base + "_scale", base + "_zero")
+        return added[key]
 
     graphs = [main] + [a.g for n in main.node for a in n.attribute if a.type == onnx.AttributeProto.GRAPH]
     for graph in graphs:
@@ -129,6 +171,23 @@ def int8_output_layer(model):
     return changed
 
 
+def drop_unused_initializers(model):
+    """Remove weights no node reads any more, such as the float output layer replaced by INT8."""
+    graph = model.graph
+    used = {o.name for o in graph.output}
+    stack = [graph]
+    while stack:
+        g = stack.pop()
+        for n in g.node:
+            used.update(n.input)
+            stack.extend(a.g for a in n.attribute if a.type == onnx.AttributeProto.GRAPH)
+    kept = [t for t in graph.initializer if t.name in used]
+    dropped = len(graph.initializer) - len(kept)
+    del graph.initializer[:]
+    graph.initializer.extend(kept)
+    return dropped
+
+
 def beam_outputs(model):
     """Add next_token and the top-4 log-probabilities of the last position, as Nllb.kt reads them."""
     g = model.graph
@@ -155,10 +214,28 @@ def beam_outputs(model):
 
 
 def main():
-    export, out = Path(sys.argv[1]), Path(sys.argv[2])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bits", type=int, choices=(8, 4), default=8)
+    parser.add_argument("export")
+    parser.add_argument("out")
+    args = parser.parse_args()
+    export, out = Path(args.export), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     work = out.parent / (out.name + "-work")
     work.mkdir(exist_ok=True)
+
+    if args.bits == 4:
+        print("INT4: quantizing the encoder", flush=True)
+        quantize4(export / "encoder_model.onnx", out / "encoder.onnx", work)
+        print("INT4: quantizing the decoders", flush=True)
+        from optimum.onnx import merge_decoders
+        quantize4(export / "decoder_model.onnx", work / "decoder-first.onnx", work)
+        quantize4(export / "decoder_with_past_model.onnx", work / "decoder-past.onnx", work)
+        print("Merging the INT4 decoders", flush=True)
+        merge_decoders(str(work / "decoder-first.onnx"), str(work / "decoder-past.onnx"),
+                       save_path=str(work / "decoder-int8.onnx"), strict=False)
+        finish(export, out, work)
+        return
 
     print("Quantizing the encoder", flush=True)
     quantize(export / "encoder_model.onnx", out / "encoder.onnx")
@@ -177,9 +254,15 @@ def main():
         print("Merging the INT8 decoders", flush=True)
         merge_decoders(str(work / "decoder-first-int8.onnx"), str(work / "decoder-past-int8.onnx"),
                        save_path=str(work / "decoder-int8.onnx"), strict=False)
+    finish(export, out, work)
+
+
+def finish(export: Path, out: Path, work: Path):
+    """INT8 output layer and beam outputs on the merged decoder, then the tokenizer and config."""
     model = onnx.load(str(work / "decoder-int8.onnx"))
     changed = int8_output_layer(model)
     print(f"INT8 output layer in {changed} graph(s)", flush=True)
+    print(f"Dropped {drop_unused_initializers(model)} unused weight(s)", flush=True)
     beam_outputs(model)
     onnx.checker.check_model(model, full_check=False)
     onnx.save(model, str(out / "decoder.onnx"))
