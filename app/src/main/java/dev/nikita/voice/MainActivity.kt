@@ -108,6 +108,8 @@ class MainActivity : Activity() {
         private const val LANGUAGE_CHECKS = 4
         /** Phrases of one recording compared across translators; a long talk is cut to its first ones. */
         private const val MAX_COMPARED_PHRASES = 60
+        /** Written while a model loads; see [ModelCache.loadingMarker]. */
+        private const val LOADING_MARKER = "model-loading"
         // User requests waiting for the worker. Background preparation yields to them between models.
         private val waiting = AtomicInteger()
         private var preparing = false // Read and written on the UI thread.
@@ -155,6 +157,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Before anything loads a model: if the last run died inside ONNX Runtime, turn that translator off.
+        recordCrashedLoad()
+        ModelCache.loadingMarker = File(filesDir, LOADING_MARKER)
         // Android 8.0 exposes dark navigation icons through View; the theme attribute arrived in 8.1.
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.O) {
             @Suppress("DEPRECATION")
@@ -397,9 +402,38 @@ class MainActivity : Activity() {
     private fun translatorId(): String {
         val store = downloads ?: return Variants.DEFAULT_TRANSLATOR
         val wanted = Variants.translator
-        if (store.pack(wanted)?.kind == Variants.TRANSLATOR_KIND && store.isReady(wanted)) return wanted
+        if (store.pack(wanted)?.kind == Variants.TRANSLATOR_KIND && store.isReady(wanted) && !isBroken(wanted)) return wanted
         if (store.isReady(Variants.DEFAULT_TRANSLATOR)) return Variants.DEFAULT_TRANSLATOR
-        return store.ready(Variants.TRANSLATOR_KIND).firstOrNull()?.id ?: Variants.DEFAULT_TRANSLATOR
+        return store.ready(Variants.TRANSLATOR_KIND).firstOrNull { !isBroken(it.id) }?.id ?: Variants.DEFAULT_TRANSLATOR
+    }
+
+    // ---- Translators that closed the app while loading ----
+    private val brokenModels by lazy { getSharedPreferences("broken-models", MODE_PRIVATE) }
+
+    /** The files of [pack] as the catalog describes them: a new build of the model clears the mark. */
+    private fun signature(pack: ModelDownloads.Pack) = pack.files.joinToString(",") { it.sha256 }
+
+    private fun isBroken(id: String): Boolean {
+        val pack = downloads?.pack(id) ?: return false
+        return pack.optional && brokenModels.getString(id, null) == signature(pack)
+    }
+
+    /**
+     * The previous process died while ONNX Runtime was loading a model (the marker survived it). If that
+     * model belongs to an optional translator, mark the translator so it is never loaded on its own again;
+     * the app then uses the standard 1.3B INT8. The settings show why and offer to try once more.
+     */
+    private fun recordCrashedLoad() {
+        val marker = File(filesDir, LOADING_MARKER)
+        if (!marker.isFile) return
+        val path = runCatching { marker.readText().trim() }.getOrDefault("")
+        marker.delete()
+        val store = downloads ?: return
+        val pack = store.packs().firstOrNull {
+            it.kind == Variants.TRANSLATOR_KIND && it.optional && path.startsWith(store.directory(it.id).canonicalPath + File.separator)
+        } ?: return
+        Log.w("ShonaVoice", "Translator ${pack.id} closed the app while loading $path; it is turned off")
+        brokenModels.edit().putString(pack.id, signature(pack)).apply()
     }
 
     private fun translatorLabel(id: String = translatorId()): String = downloads?.pack(id)?.title ?: "NLLB"
@@ -437,21 +471,24 @@ class MainActivity : Activity() {
             if (pack.kind != Variants.RUSSIAN_VOICE_KIND) continue
             voices.put(JSONObject().put("id", pack.id).put("name", pack.title).put("ready", store.isReady(pack.id)))
         }
+        // One status for both lists: it checks every file of the catalog.
+        val status = store?.statusJson() ?: JSONObject().put("packs", JSONArray())
         return JSONObject().put("defaultRuVoice", Variants.DEFAULT_RUSSIAN_VOICE)
             .put("translator", translatorLabel()).put("translatorId", translatorId())
-            .put("translators", translatorsJson())
-            .put("downloads", store?.statusJson() ?: JSONObject().put("packs", JSONArray()))
+            .put("translators", translatorsJson(status))
+            .put("downloads", status)
             .put("ruVoices", voices).toString()
     }
 
     /** Every NLLB pack of the catalog, smallest first, with its download state. */
-    private fun translatorsJson(): JSONArray {
+    private fun translatorsJson(status: JSONObject): JSONArray {
         val list = JSONArray()
-        val store = downloads ?: return list
-        val status = store.statusJson().getJSONArray("packs")
-        for (i in 0 until status.length()) {
-            val pack = status.getJSONObject(i)
-            if (pack.getString("kind") == Variants.TRANSLATOR_KIND) list.put(pack)
+        val packs = status.getJSONArray("packs")
+        for (i in 0 until packs.length()) {
+            val pack = JSONObject(packs.getJSONObject(i).toString())
+            if (pack.getString("kind") != Variants.TRANSLATOR_KIND) continue
+            if (isBroken(pack.getString("id"))) pack.put("broken", true)
+            list.put(pack)
         }
         return JSONArray((0 until list.length()).map { list.getJSONObject(it) }.sortedBy { it.getLong("bytes") })
     }
@@ -463,6 +500,8 @@ class MainActivity : Activity() {
             // One button for everything: the standard set, every translator and the AI editor.
             "download-everything" -> store.downloadEverything()
             "download" -> store.download(packId)
+            // «Попробовать снова» for a translator that closed the app while loading.
+            "unbreak" -> brokenModels.edit().remove(packId).apply()
             "cancel" -> store.cancel(packId)
             "delete" -> {
                 // The AI editor's weights may be open; close them before the file goes.
@@ -535,7 +574,8 @@ class MainActivity : Activity() {
             models()
             val store = checkNotNull(downloads) { "Хранилище моделей недоступно." }
             val wanted = strings(request.optJSONArray("models")).toSet()
-            val chosen = store.ready(Variants.TRANSLATOR_KIND).filter { wanted.isEmpty() || it.id in wanted }.sortedBy { it.bytes }
+            val chosen = store.ready(Variants.TRANSLATOR_KIND)
+                .filter { (wanted.isEmpty() || it.id in wanted) && !isBroken(it.id) }.sortedBy { it.bytes }
             require(chosen.isNotEmpty()) { "Нет скачанных моделей перевода. Скачайте их в настройках." }
             val via = Variants.viaEnglish(src, dst)
             val directories = store.ready(Variants.TRANSLATOR_KIND).map { store.directory(it.id).canonicalPath + File.separator }
