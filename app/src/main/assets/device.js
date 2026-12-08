@@ -228,6 +228,16 @@ if (!Promise.prototype.finally) {
         return JSON.parse(value);
       });
     },
+    // The same phrases through every downloaded translator: {from, to, phrases, models?}.
+    // onEvent('step' | 'model', data); resolves with {route, fast, models}. Null in older Android builds.
+    compareModels(job, onEvent, signal) {
+      if (typeof native.compareModels !== 'function') return null;
+      return request(id => native.compareModels(id, JSON.stringify(job)), (type, value) => {
+        try {
+          if (type === 'model-step') onEvent('step', JSON.parse(value));else if (type === 'model-result') onEvent('model', JSON.parse(value));
+        } catch (_unused) {}
+      }, signal).promise.then(value => JSON.parse(value));
+    },
     // Comparing models, routes and voices (test build). Absent in older Android builds.
     variants() {
       if (typeof native.variants !== 'function') return null;

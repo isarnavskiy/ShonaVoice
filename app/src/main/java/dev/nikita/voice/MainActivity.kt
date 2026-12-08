@@ -63,6 +63,7 @@ internal class DeviceBridge(private val activity: MainActivity) {
     @JavascriptInterface fun translateVariants(id: Int, text: String, from: String, to: String) =
         activity.runOnUiThread { activity.translateVariants(id, text, from, to) }
     @JavascriptInterface fun journalChoose(json: String) = runCatching { activity.journal.choose(JSONObject(json)) }.isSuccess
+    @JavascriptInterface fun compareModels(id: Int, json: String) = activity.runOnUiThread { activity.compareModels(id, json) }
     @JavascriptInterface fun compare(id: Int, text: String, from: String, to: String) =
         activity.runOnUiThread { activity.compare(id, text, from, to) }
     // Saved recordings: list, play (whole or one phrase), share, download and delete.
@@ -105,6 +106,8 @@ class MainActivity : Activity() {
         private val SPEEDS = listOf(1.12 to "медленнее", 0.9 to "быстрее", 1.25 to "ещё медленнее")
         /** How many of the first live phrases are checked for the spoken language. */
         private const val LANGUAGE_CHECKS = 4
+        /** Phrases of one recording compared across translators; a long talk is cut to its first ones. */
+        private const val MAX_COMPARED_PHRASES = 60
         // User requests waiting for the worker. Background preparation yields to them between models.
         private val waiting = AtomicInteger()
         private var preparing = false // Read and written on the UI thread.
@@ -387,7 +390,21 @@ class MainActivity : Activity() {
         return store.directory(id)
     }
 
-    private fun translator() = Nllb(pack(Variants.TRANSLATOR))
+    /**
+     * The translator chosen in settings if it is downloaded; otherwise the standard 1.3B INT8 or any other
+     * downloaded NLLB, so a deleted or unfinished model never leaves the app without translation.
+     */
+    private fun translatorId(): String {
+        val store = downloads ?: return Variants.DEFAULT_TRANSLATOR
+        val wanted = Variants.translator
+        if (store.pack(wanted)?.kind == Variants.TRANSLATOR_KIND && store.isReady(wanted)) return wanted
+        if (store.isReady(Variants.DEFAULT_TRANSLATOR)) return Variants.DEFAULT_TRANSLATOR
+        return store.ready(Variants.TRANSLATOR_KIND).firstOrNull()?.id ?: Variants.DEFAULT_TRANSLATOR
+    }
+
+    private fun translatorLabel(id: String = translatorId()): String = downloads?.pack(id)?.title ?: "NLLB"
+
+    private fun translator() = Nllb(pack(translatorId()))
 
     private fun gigaAm(): File = File(pack(Variants.RUSSIAN_ASR), "model.onnx")
 
@@ -421,20 +438,45 @@ class MainActivity : Activity() {
             voices.put(JSONObject().put("id", pack.id).put("name", pack.title).put("ready", store.isReady(pack.id)))
         }
         return JSONObject().put("defaultRuVoice", Variants.DEFAULT_RUSSIAN_VOICE)
-            .put("translator", Variants.TRANSLATOR_LABEL)
+            .put("translator", translatorLabel()).put("translatorId", translatorId())
+            .put("translators", translatorsJson())
             .put("downloads", store?.statusJson() ?: JSONObject().put("packs", JSONArray()))
             .put("ruVoices", voices).toString()
+    }
+
+    /** Every NLLB pack of the catalog, smallest first, with its download state. */
+    private fun translatorsJson(): JSONArray {
+        val list = JSONArray()
+        val store = downloads ?: return list
+        val status = store.statusJson().getJSONArray("packs")
+        for (i in 0 until status.length()) {
+            val pack = status.getJSONObject(i)
+            if (pack.getString("kind") == Variants.TRANSLATOR_KIND) list.put(pack)
+        }
+        return JSONArray((0 until list.length()).map { list.getJSONObject(it) }.sortedBy { it.getLong("bytes") })
     }
 
     internal fun downloadAction(action: String, packId: String) {
         val store = downloads ?: return
         when (action) {
             "download-all" -> store.downloadAll()
+            // One button for everything: the standard set, every translator and the AI editor.
+            "download-everything" -> store.downloadEverything()
             "download" -> store.download(packId)
             "cancel" -> store.cancel(packId)
             "delete" -> {
                 // The AI editor's weights may be open; close them before the file goes.
-                if (packId == Variants.AI_EDITOR) worker.execute { AiEditor.release(); store.delete(packId) } else store.delete(packId)
+                when {
+                    packId == Variants.AI_EDITOR -> worker.execute { AiEditor.release(); store.delete(packId) }
+                    // The standard translator stays: the first-launch screen would ask for it again.
+                    packId == Variants.DEFAULT_TRANSLATOR -> Unit
+                    store.pack(packId)?.kind == Variants.TRANSLATOR_KIND -> worker.execute {
+                        val folder = store.directory(packId).canonicalPath + File.separator
+                        ModelCache.evict { it.startsWith(folder) }
+                        store.delete(packId)
+                    }
+                    else -> store.delete(packId)
+                }
             }
         }
     }
@@ -454,7 +496,7 @@ class MainActivity : Activity() {
                     if (op.cancelled) throw InterruptedException()
                     ModelCache.takeLoadMillis()
                     val started = SystemClock.elapsedRealtime()
-                    val item = JSONObject().put("modelId", Variants.TRANSLATOR).put("model", Variants.TRANSLATOR_LABEL)
+                    val item = JSONObject().put("modelId", translatorId()).put("model", translatorLabel())
                         .put("viaEnglish", via).put("route", Variants.routeLabel(src, dst, via))
                     try {
                         item.put("text", translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via))
@@ -472,6 +514,76 @@ class MainActivity : Activity() {
                 }
             }
             results.toString()
+        }
+    }
+
+    /**
+     * The same phrases through every downloaded translator: {from, to, phrases: [text], models?: [id]}.
+     * Models run from the smallest to the largest. Before each one the previous translator is released, so
+     * two large models never sit in memory together and every model's reading of its weights is measured
+     * apart from the translation itself. Progress arrives as "model-step" {index, count, title, done, total},
+     * each finished model as "model-result" {id, title, bytes, loadMs, ms, phraseMs, translations, error?}.
+     */
+    internal fun compareModels(id: Int, json: String) {
+        val op = newOperation(id) ?: return
+        work(op, "compare-models") {
+            val request = JSONObject(json)
+            val src = language(request.getString("from"))
+            val dst = language(request.getString("to"))
+            val phrases = strings(request.optJSONArray("phrases")).take(MAX_COMPARED_PHRASES)
+            require(phrases.isNotEmpty()) { "В записи нет распознанных фраз." }
+            models()
+            val store = checkNotNull(downloads) { "Хранилище моделей недоступно." }
+            val wanted = strings(request.optJSONArray("models")).toSet()
+            val chosen = store.ready(Variants.TRANSLATOR_KIND).filter { wanted.isEmpty() || it.id in wanted }.sortedBy { it.bytes }
+            require(chosen.isNotEmpty()) { "Нет скачанных моделей перевода. Скачайте их в настройках." }
+            val via = Variants.viaEnglish(src, dst)
+            val directories = store.ready(Variants.TRANSLATOR_KIND).map { store.directory(it.id).canonicalPath + File.separator }
+            // The AI editor holds 2.4 GB outside the cache; free it so every translator gets the same memory.
+            AiEditor.release()
+            val results = JSONArray()
+            for ((index, pack) in chosen.withIndex()) {
+                if (op.cancelled) throw InterruptedException()
+                fun step(done: Int) {
+                    val info = JSONObject().put("index", index).put("count", chosen.size).put("title", pack.title)
+                        .put("done", done).put("total", phrases.size).toString()
+                    runOnUiThread { if (active === op) screen.send(op.id, "model-step", info) }
+                }
+                step(0)
+                ModelCache.evict { key -> directories.any { key.startsWith(it) } }
+                ModelCache.takeLoadMillis()
+                val item = JSONObject().put("id", pack.id).put("title", pack.title).put("bytes", pack.bytes)
+                val translations = JSONArray()
+                val phraseMs = JSONArray()
+                val started = SystemClock.elapsedRealtime()
+                try {
+                    val translator = Nllb(store.directory(pack.id))
+                    for ((done, phrase) in phrases.withIndex()) {
+                        if (op.cancelled) throw InterruptedException()
+                        val from = SystemClock.elapsedRealtime()
+                        val loadBefore = ModelCache.peekLoadMillis()
+                        translations.put(translator.translate(phrase, src, dst, beam = !fastTranslation, viaEnglish = via))
+                        phraseMs.put(SystemClock.elapsedRealtime() - from - (ModelCache.peekLoadMillis() - loadBefore))
+                        step(done + 1)
+                    }
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: Exception) {
+                    item.put("error", e.localizedMessage?.lineSequence()?.firstOrNull()?.take(200) ?: "Ошибка перевода.")
+                } catch (e: OutOfMemoryError) {
+                    ModelCache.clear()
+                    item.put("error", "Недостаточно оперативной памяти для этой модели.")
+                }
+                val load = ModelCache.takeLoadMillis()
+                item.put("loadMs", load).put("ms", SystemClock.elapsedRealtime() - started - load)
+                    .put("phraseMs", phraseMs).put("translations", translations)
+                results.put(item)
+                runOnUiThread { if (active === op) screen.send(op.id, "model-result", item.toString()) }
+            }
+            // The chosen translator loads again with the next request; free the last compared one now.
+            ModelCache.evict { key -> directories.any { key.startsWith(it) } }
+            JSONObject().put("route", Variants.routeLabel(src, dst, via)).put("fast", fastTranslation)
+                .put("models", results).toString()
         }
     }
 
@@ -521,7 +633,7 @@ class MainActivity : Activity() {
             models()
             val translator = translator()
             val via = Variants.viaEnglish(src, dst)
-            val label = Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via)
+            val label = translatorLabel() + " · " + Variants.routeLabel(src, dst, via)
             runOnUiThread { if (active === op) screen.send(op.id, "variant", label) }
             translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via)
         }
@@ -834,7 +946,7 @@ class MainActivity : Activity() {
                 // run-on input makes the translator merge or skip whole phrases.
                 val sentences = texts.map(::sentence)
                 val via = Variants.viaEnglish(src, dst)
-                val variant = Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via) + " · " + recognizerLabel(src)
+                val variant = translatorLabel() + " · " + Variants.routeLabel(src, dst, via) + " · " + recognizerLabel(src)
                 val text = sentences.joinToString(" ")
                 // The recognized text shows at once; the translation follows sentence by sentence.
                 val heard = JSONObject().put("seq", seq).put("source", text)
@@ -904,7 +1016,7 @@ class MainActivity : Activity() {
             require(src != dst) { "У записи нет направления перевода." }
             val path = models()
             val via = Variants.viaEnglish(src, dst)
-            val variant = Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via) + " · " +
+            val variant = translatorLabel() + " · " + Variants.routeLabel(src, dst, via) + " · " +
                 recognizerLabel(src) + " · по записи"
             val totalMs = meta.optLong("ms")
             // A voice phrase stays a voice phrase in the journal; a talk keeps its phrases grouped.
@@ -1011,7 +1123,7 @@ class MainActivity : Activity() {
                 val translation = translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via).trim()
                 if (translation.isEmpty() || op.cancelled) return
                 val item = JSONObject().put("source", text).put("translation", translation).put("label", label)
-                    .put("variant", Variants.TRANSLATOR_LABEL + " · " + Variants.routeLabel(src, dst, via) + " · " + label)
+                    .put("variant", translatorLabel() + " · " + Variants.routeLabel(src, dst, via) + " · " + label)
                     .put("index", count++)
                 runOnUiThread { if (active === op) screen.send(op.id, "rehear-result", item.toString()) }
             }

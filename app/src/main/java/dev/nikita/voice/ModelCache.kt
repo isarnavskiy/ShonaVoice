@@ -32,6 +32,9 @@ internal object ModelCache {
     /** Milliseconds spent reading models since the previous call. Shown to the user per step. */
     fun takeLoadMillis(): Long = loadNanos.getAndSet(0) / 1_000_000
 
+    /** Milliseconds spent reading models since the last [takeLoadMillis], without resetting the count. */
+    fun peekLoadMillis(): Long = loadNanos.get() / 1_000_000
+
     /** Bytes of model weights that may stay resident. 0 disables caching. */
     @Volatile var budgetBytes: Long = 0
 
@@ -116,6 +119,22 @@ internal object ModelCache {
                 if (entry.leases == 0) idle.add(entry)
             }
             entries.clear()
+        }
+        idle.forEach { it.session.close() }
+    }
+
+    /** Release the idle models whose key matches [selected], such as one translator before loading another. */
+    fun evict(selected: (String) -> Boolean) {
+        val idle = mutableListOf<Entry>()
+        synchronized(this) {
+            val iterator = entries.values.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.leases > 0 || !selected(entry.key)) continue
+                iterator.remove()
+                entry.retired = true
+                idle.add(entry)
+            }
         }
         idle.forEach { it.session.close() }
     }
