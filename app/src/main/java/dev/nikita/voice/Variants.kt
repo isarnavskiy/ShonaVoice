@@ -3,12 +3,15 @@ package dev.nikita.voice
 import org.json.JSONObject
 
 /**
- * The standard model set and the few choices left in settings. Translation is NLLB-200 1.3B,
- * Russian speech is recognized by GigaAM and spoken by Piper, Shona is spoken by EveryVoice.
+ * The standard model set and the few choices left in settings. Translation is NLLB-200 (1.3B INT8 by
+ * default; 600M INT8/INT4 and 1.3B INT4 can be downloaded and chosen), Russian speech is recognized by
+ * GigaAM and spoken by Piper, Shona is spoken by EveryVoice.
  */
 internal object Variants {
-    const val TRANSLATOR = "nllb-1.3b"
-    const val TRANSLATOR_LABEL = "NLLB 1.3B"
+    /** Packs of this kind hold an NLLB translator in the layout Nllb.kt reads. */
+    const val TRANSLATOR_KIND = "translation"
+    /** Downloaded on first launch; the others are optional. */
+    const val DEFAULT_TRANSLATOR = "nllb-1.3b"
     const val RUSSIAN_ASR = "gigaam-ru"
     /** Whisper tiny, used only to tell Russian speech from Shona. */
     const val LANGUAGE_ID = "whisper-tiny"
@@ -23,12 +26,16 @@ internal object Variants {
     @Volatile var shonaToRussianViaEnglish = true
     @Volatile var russianToShonaViaEnglish = false
     @Volatile var russianVoice = DEFAULT_RUSSIAN_VOICE
+    /** The translator chosen in settings. MainActivity falls back to a downloaded one if it is missing. */
+    @Volatile var translator = DEFAULT_TRANSLATOR
 
     fun update(settings: JSONObject) {
         shonaToRussianViaEnglish = settings.optString("routeSnRu", "pivot") != "direct"
         russianToShonaViaEnglish = settings.optString("routeRuSn", "direct") == "pivot"
         russianVoice = settings.optString("ruVoice", DEFAULT_RUSSIAN_VOICE)
             .takeIf { it.startsWith("piper-ru-") } ?: DEFAULT_RUSSIAN_VOICE
+        translator = settings.optString("translator", DEFAULT_TRANSLATOR)
+            .takeIf { it.startsWith("nllb-") } ?: DEFAULT_TRANSLATOR
     }
 
     fun viaEnglish(src: String, dst: String): Boolean = when {

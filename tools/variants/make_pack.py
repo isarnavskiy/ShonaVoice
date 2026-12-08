@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--title", required=True)
     parser.add_argument("--note", default="")
     parser.add_argument("--license", default="")
+    parser.add_argument("--optional", action="store_true", help="downloaded only on request")
     parser.add_argument("files", nargs="+")
     args = parser.parse_args()
     repository = os.environ.get("GITHUB_REPOSITORY", "isarnavskiy/ShonaVoice")
@@ -45,8 +46,11 @@ def main():
     out = Path(args.out)
     packs = json.loads(out.read_text()) if out.is_file() else []
     packs = [p for p in packs if p["id"] != args.id]
-    packs.append({"id": args.id, "kind": args.kind, "title": args.title, "note": args.note,
-                  "license": args.license, "files": files})
+    pack = {"id": args.id, "kind": args.kind, "title": args.title, "note": args.note, "license": args.license}
+    if args.optional:
+        pack["optional"] = True
+    pack["files"] = files
+    packs.append(pack)
     out.write_text(json.dumps(packs, ensure_ascii=False, indent=2) + "\n")
     print(f"{args.id}: {len(files)} files, {sum(f['bytes'] for f in files)} bytes")
 

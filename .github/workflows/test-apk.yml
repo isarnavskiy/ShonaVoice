@@ -6,7 +6,7 @@ name: Test APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, claude/project-thread-s7hxv5]
+    branches: [main, claude/project-thread-s7hxv5, claude/project-thread-cfjgni]
     paths:
       - 'app/**'
       - 'tools/release-pack.json'

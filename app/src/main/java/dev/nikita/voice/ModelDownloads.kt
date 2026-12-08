@@ -77,7 +77,9 @@ internal class ModelDownloads(private val root: File, catalog: String) {
                 .put("error", errors[pack.id] ?: ""))
         }
         val (done, total) = progress()
+        val (allDone, allTotal) = progress(packs)
         return JSONObject().put("packs", list).put("done", done).put("total", total)
+            .put("everythingDone", allDone).put("everythingTotal", allTotal)
             .put("busy", busy()).put("error", error()).put("freeBytes", root.usableSpace)
     }
 
@@ -90,8 +92,10 @@ internal class ModelDownloads(private val root: File, catalog: String) {
     fun error(): String = packs.filterNot { it.optional }.firstNotNullOfOrNull { errors[it.id] } ?: ""
 
     /** Bytes on disk and in total for the whole standard set; a shared file counts once. */
-    fun progress(): Pair<Long, Long> {
-        val standard = packs.filterNot { it.optional }
+    fun progress(): Pair<Long, Long> = progress(packs.filterNot { it.optional })
+
+    /** The same for [standard] packs, such as every pack of the catalog for «Скачать всё». */
+    fun progress(standard: List<Pack>): Pair<Long, Long> {
         val files = standard.flatMap { it.files }.distinctBy { it.path }
         val total = files.sumOf { it.bytes }
         val done = files.filter(::present).sumOf { it.bytes } +
@@ -104,6 +108,11 @@ internal class ModelDownloads(private val root: File, catalog: String) {
     /** Queue every missing pack; the single worker downloads them one after another. */
     fun downloadAll() {
         for (pack in missing()) download(pack.id)
+    }
+
+    /** Queue every pack of the catalog that is not on the phone yet: standard ones first, then optional ones. */
+    fun downloadEverything() {
+        for (pack in packs.filterNot { isReady(it) }.sortedBy { it.optional }) download(pack.id)
     }
 
     fun download(id: String) {

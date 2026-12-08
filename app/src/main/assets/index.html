@@ -536,6 +536,40 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
 .pack-head small { color: var(--subtle); font-size: .74rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pack p { margin: 4px 0 0; font-size: .78rem; }
 .pack progress { width: 100%; height: 6px; margin-top: 7px; accent-color: var(--accent); }
+.pack[data-current="true"] { border-color: var(--accent); background: var(--tint); }
+.pack .pack-actions { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; }
+.pack .pack-actions .linkbtn { min-height: 36px; font-size: .82rem; }
+.pack-group { font-size: .8rem; font-weight: 650; margin: 14px 0 0; color: var(--text); }
+.everything { margin: 4px 0 10px; padding: 10px 11px; border-radius: 12px; background: var(--tint); }
+.everything .primary { width: 100%; min-height: 44px; font-size: .9rem; }
+.everything p { margin: 6px 0 0; font-size: .78rem; }
+.everything progress { width: 100%; height: 6px; margin-top: 8px; accent-color: var(--accent); }
+/* Comparing translators on one recording. */
+#modelsDialog { padding-bottom: 14px; }
+.models-pick { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 8px; }
+.models-pick label { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: .86rem; cursor: pointer; }
+.models-pick label small { color: var(--subtle); font-size: .74rem; margin-left: auto; font-variant-numeric: tabular-nums; }
+.models-pick input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; flex: none; }
+.models-pick label[data-ready="false"] { opacity: .5; cursor: default; }
+.models-pick-box summary { color: var(--accent); font-size: .86rem; font-weight: 620; cursor: pointer; min-height: 36px; display: flex; align-items: center; }
+.models-summary { margin: 6px 0 10px; border: 1px solid var(--divider); border-radius: 12px; overflow: hidden; }
+.model-sum { padding: 8px 11px; border-top: 1px solid var(--divider); }
+.model-sum:first-child { border-top: 0; }
+.model-sum .row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.model-sum strong { font-size: .88rem; }
+.model-sum .size { color: var(--subtle); font-size: .74rem; font-variant-numeric: tabular-nums; }
+.model-sum p { margin: 3px 0 0; font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; line-height: 1.4; }
+.model-sum p b { color: var(--accent); font-weight: 700; }
+.model-sum .err { color: var(--record); }
+.model-phrase { border-top: 1px solid var(--divider); padding: 9px 0 4px; }
+.model-phrase .src { color: var(--muted); font-size: .84rem; line-height: 1.38; margin: 0 0 5px; overflow-wrap: anywhere; }
+.model-phrase .src b { color: var(--subtle); font-weight: 650; margin-right: 6px; font-variant-numeric: tabular-nums; }
+.model-line { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px; width: 100%; text-align: left; padding: 7px 8px; margin: 3px 0; border-radius: 10px; border: 1px solid var(--divider); background: var(--page); color: var(--text); }
+.model-line .who { color: var(--subtle); font-size: .7rem; font-weight: 650; line-height: 1.3; padding-top: 2px; }
+.model-line .who em { display: block; font-style: normal; font-weight: 500; }
+.model-line .text { font-size: .94rem; line-height: 1.36; overflow-wrap: anywhere; }
+.model-line[data-best="true"] { border: 1.5px solid var(--accent); background: var(--tint); }
+.model-line .tag { display: block; color: var(--accent); font-size: .7rem; font-weight: 650; margin-top: 2px; }
 .pack .row-tools { display: flex; gap: 14px; margin-top: 4px; flex-wrap: wrap; }
 .pack .pack-error { color: var(--message); }
 .subhead { font-size: .85rem; font-weight: 650; margin: 16px 0 2px; }
@@ -663,6 +697,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
               <div class="menu" id="recMenu" role="menu" hidden>
                 <button type="button" role="menuitem" id="recToTranslator"><i data-i="use"></i>Открыть текст в окне перевода</button>
                 <button type="button" role="menuitem" id="recAiImprove" hidden><i data-i="spark"></i>Улучшить весь перевод с ИИ</button>
+                <button type="button" role="menuitem" id="recCompareModels" hidden><i data-i="swap"></i>Сравнить модели перевода</button>
                 <button type="button" role="menuitem" id="recRetranslate"><i data-i="live"></i>Перевести запись заново</button>
                 <button type="button" role="menuitem" id="recRetranslateOther"><i data-i="swap"></i><span></span></button>
                 <button type="button" role="menuitem" id="recDelete" class="danger"><i data-i="trash"></i>Удалить эту запись</button>
@@ -728,6 +763,24 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     <button type="button" class="primary" id="fixTranslate">Перевести</button>
   </details>
 </dialog>
+<dialog id="modelsDialog" aria-labelledby="modelsTitle">
+  <div class="modalhead"><h2 id="modelsTitle">Сравнение моделей перевода</h2><button type="button" class="icon" id="modelsClose" aria-label="Закрыть"><i data-i="x"></i></button></div>
+  <p class="hint" id="modelsIntro"></p>
+  <details class="models-pick-box" id="modelsPickBox" open><summary id="modelsPickTitle">Модели для сравнения</summary><div class="models-pick" id="modelsPick"></div></details>
+  <p class="hint" id="modelsMissing" hidden></p>
+  <div class="ai-actions">
+    <button type="button" class="primary" id="modelsStart">Сравнить</button>
+    <button type="button" class="linkbtn" id="modelsGetAll" hidden><i data-i="download"></i>Скачать все модели</button>
+  </div>
+  <div class="fix-status" role="status"><span id="modelsStatus"></span><button type="button" class="linkbtn" id="modelsStop" hidden>Остановить</button></div>
+  <div class="models-summary" id="modelsSummary" hidden></div>
+  <p class="hint" id="modelsHowTo" hidden>Нажмите на лучший перевод каждой фразы: в таблице появится, сколько раз выиграла каждая модель. Одинаковые переводы получают очко вместе.</p>
+  <div class="fix-more" id="modelsTools" hidden>
+    <button type="button" class="linkbtn ai-btn" id="modelsAiJudge" hidden><i data-i="spark"></i>Оценить качество с ИИ</button>
+    <button type="button" class="linkbtn" id="modelsCopy"><i data-i="copy"></i>Скопировать отчёт</button>
+  </div>
+  <div id="modelsPhrases"></div>
+</dialog>
 <dialog id="dialog" aria-labelledby="modalTitle">
   <div class="modalhead"><h2 id="modalTitle"></h2><button type="button" class="icon" id="close" aria-label="Закрыть"><i data-i="x"></i></button></div>
   <section id="settingsPane" hidden>
@@ -752,6 +805,10 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
       </div>
       <label class="checkline"><span><strong>Быстрый перевод</strong><small class="hint">Один вариант перевода на шона вместо сравнения трёх. Немного быстрее, но качество может быть ниже.</small></span><input type="checkbox" id="fastTranslation"></label>
       <div class="needs-variants" hidden>
+      <div class="voice-choice"><label for="translatorChoice">Модель перевода</label><select id="translatorChoice"></select>
+        <p class="hint" id="translatorNote"></p>
+        <button type="button" class="linkbtn" id="translatorMore">Скачать другие модели и сравнить их</button>
+      </div>
       <div class="voice-choice"><label for="routeSnRu">Шона → русский</label><select id="routeSnRu"><option value="pivot">Через английский</option><option value="direct">Напрямую</option></select></div>
       <div class="voice-choice"><label for="routeRuSn">Русский → шона</label><select id="routeRuSn"><option value="direct">Напрямую</option><option value="pivot">Через английский</option></select></div>
       </div>
@@ -806,10 +863,18 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     </section>
     <section class="settings-block needs-variants" id="variantSettings" aria-labelledby="variantTitle" hidden>
       <h3 id="variantTitle">Модели</h3>
-      <p class="hint">Перевод: NLLB 1.3B. Распознавание русской речи: GigaAM, шона: MMS. Язык речи: Whisper tiny. Русский голос: Piper. Голос шона: EveryVoice.</p>
+      <div class="everything" id="everything">
+        <button type="button" class="primary" id="downloadEverything">Скачать всё</button>
+        <progress id="everythingProgress" max="1" value="0" hidden></progress>
+        <p id="everythingInfo"></p>
+      </div>
+      <p class="hint">Перевод: <span id="translatorName">NLLB 1.3B</span>. Распознавание русской речи: GigaAM, шона: MMS. Язык речи: Whisper tiny. Русский голос: Piper. Голос шона: EveryVoice.</p>
       <p id="downloadsInfo"></p>
       <div id="packList"></div>
       <button type="button" class="linkbtn" id="downloadAll" hidden>Скачать модели</button>
+      <h4 class="pack-group" id="translatorPacksTitle">Модели перевода на выбор</h4>
+      <p class="hint">Все работают без интернета. INT8 и INT4 — способ сжатия: INT4 меньше и быстрее, INT8 точнее. Чтобы сравнить скорость и качество на своей записи, откройте её в журнале и выберите в меню ⋯ «Сравнить модели перевода».</p>
+      <div id="translatorPacks"></div>
     </section>
     <details class="models-credit"><summary>О приложении и моделях</summary><p>За перевод отвечает NLLB-200 1.3B, за распознавание речи шона — MMS. Meta AI распространяет эти модели по лицензии CC BY-NC 4.0. Русскую речь распознаёт GigaAM v3 от Сбера (лицензия MIT), язык речи определяет Whisper tiny от OpenAI (лицензия MIT), русским голосом говорит Piper, голос шона EveryVoice OpenBible от multilingual-tts распространяется по лицензии CC BY-SA 4.0.</p><p>В приложении используются ONNX Runtime, sherpa-onnx и SentencePiece. Сведения об исходных моделях, авторах и изменениях включены в APK.</p></details>
     <button type="button" id="feedback" class="linkbtn feedback"><i data-i="comment"></i>Обратная связь<i data-i="east"></i></button>
@@ -2097,6 +2162,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     $('recRetranslate').lastChild.textContent = entries.length ? 'Перевести запись заново' : 'Перевести запись';
     $('recToTranslator').hidden = !entries.length;
     $('recAiImprove').hidden = !aiAvailable() || !entries.length;
+    $('recCompareModels').hidden = !modelsAvailable() || !entries.length;
     // Phrases
     const list = $('recPhrases');
     list.replaceChildren();
@@ -2330,6 +2396,10 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     if (closeMenu()) return true;
     if ($('fixDialog').open) {
       $('fixDialog').close();
+      return true;
+    }
+    if ($('modelsDialog').open) {
+      $('modelsDialog').close();
       return true;
     }
     if ($('dialog').open) {
@@ -3115,7 +3185,8 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
   const variantDefaults = {
     routeSnRu: 'pivot',
     routeRuSn: 'direct',
-    ruVoice: 'piper-ru-irina'
+    ruVoice: 'piper-ru-irina',
+    translator: 'nllb-1.3b'
   };
   let variantInfo = null;
   // Values in effect: a voice that is not downloaded yet falls back to one that is.
@@ -3149,8 +3220,109 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     const ready = Array.from(select.options).filter(o => !o.disabled).map(o => o.value);
     select.value = ready.includes(wanted) ? wanted : ready.includes(fallback) ? fallback : ready[0] || fallback;
     effectiveVariants.ruVoice = select.value || fallback;
+    renderTranslatorChoice();
     applyVariants();
     renderPacks(variantInfo.downloads || {});
+  }
+  // ---- Translators: NLLB 600M and 1.3B in INT8 and INT4, one of them chosen in settings ----
+  function translatorPacks() {
+    return variantInfo && Array.isArray(variantInfo.translators) ? variantInfo.translators : [];
+  }
+  function renderTranslatorChoice() {
+    const select = $('translatorChoice');
+    const packs = translatorPacks();
+    const wanted = loadPreference('translator', variantDefaults.translator);
+    select.replaceChildren();
+    for (const pack of packs) {
+      const item = new Option(pack.title + ' · ' + megabytes(pack.bytes) + (pack.ready ? '' : ' · не скачана'), pack.id);
+      item.disabled = !pack.ready;
+      select.append(item);
+    }
+    const ready = packs.filter(pack => pack.ready).map(pack => pack.id);
+    select.value = ready.includes(wanted) ? wanted : ready.includes(variantDefaults.translator) ? variantDefaults.translator : ready[0] || variantDefaults.translator;
+    effectiveVariants.translator = select.value || variantDefaults.translator;
+    const chosen = packs.find(pack => pack.id === effectiveVariants.translator);
+    $('translatorNote').textContent = chosen ? chosen.note : '';
+    $('translatorNote').hidden = !chosen || !chosen.note;
+    $('translatorName').textContent = variantInfo.translator || 'NLLB 1.3B';
+    $('translatorMore').hidden = !packs.length;
+    select.closest('.voice-choice').hidden = packs.length < 2;
+  }
+  $('translatorChoice').onchange = () => {
+    store('translator', $('translatorChoice').value);
+    effectiveVariants.translator = $('translatorChoice').value;
+    applyVariants();
+    if (device && device.variants) renderVariants(device.variants());
+    prepareModels();
+  };
+  $('translatorMore').onclick = () => {
+    const box = $('translatorPacksTitle');
+    if (box) box.scrollIntoView({ block: 'start' });
+  };
+  function packActions(pack) {
+    const row = document.createElement('div');
+    row.className = 'pack-actions';
+    const button = (label, action, iconName) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'linkbtn';
+      b.innerHTML = iconName ? icon(iconName) : '';
+      b.append(label);
+      b.onclick = action;
+      row.append(b);
+      return b;
+    };
+    if (pack.downloading) button('Остановить', () => device.downloadAction('cancel', pack.id));
+    else if (!pack.ready) button((pack.error ? 'Повторить' : 'Скачать') + ' · ' + megabytes(pack.bytes), () => device.downloadAction('download', pack.id), 'download');
+    else {
+      if (pack.id !== effectiveVariants.translator) button('Выбрать', () => {
+        $('translatorChoice').value = pack.id;
+        $('translatorChoice').onchange();
+      });
+      if (pack.optional) {
+        const del = button('Удалить', () => {}, 'trash');
+        confirmTwice(del, 'Точно удалить? Нажмите ещё раз', () => device.downloadAction('delete', pack.id));
+      }
+    }
+    return row;
+  }
+  function renderTranslatorPacks() {
+    const list = $('translatorPacks');
+    list.replaceChildren();
+    const packs = translatorPacks();
+    $('translatorPacksTitle').hidden = packs.length < 2;
+    list.hidden = packs.length < 2;
+    if (packs.length < 2) return;
+    for (const pack of packs) {
+      const box = packRow(pack);
+      box.dataset.current = String(pack.ready && pack.id === effectiveVariants.translator);
+      if (pack.note) {
+        const note = document.createElement('p');
+        note.className = 'hint';
+        note.textContent = pack.note;
+        box.insertBefore(note, box.children[1]);
+      }
+      if (pack.ready && pack.id === effectiveVariants.translator) box.querySelector('p:last-of-type').textContent = 'Выбрана. Скачана, работает без интернета.';
+      box.append(packActions(pack));
+      list.append(box);
+    }
+  }
+  // One button downloads everything: standard models, every translator and the AI editor.
+  function renderEverything(downloads) {
+    const packs = Array.isArray(downloads.packs) ? downloads.packs : [];
+    const missing = packs.filter(pack => !pack.ready);
+    const total = downloads.everythingTotal || 0;
+    const left = Math.max(0, total - (downloads.everythingDone || 0));
+    const running = packs.some(pack => pack.downloading);
+    $('everything').hidden = !packs.length || !total || !missing.length;
+    $('downloadEverything').hidden = !missing.length || running;
+    $('downloadEverything').textContent = (missing.some(pack => pack.error) ? 'Повторить: скачать всё' : 'Скачать всё') + ' · ' + megabytes(left);
+    $('everythingProgress').hidden = !running;
+    $('everythingProgress').max = Math.max(1, total);
+    $('everythingProgress').value = Math.min(downloads.everythingDone || 0, total);
+    $('everythingInfo').textContent = !missing.length ? 'Все модели на телефоне: ' + translatorPacks().length + ' модели перевода, ИИ-помощник, распознавание и голоса. Интернет больше не нужен.' :
+      running ? 'Скачиваю: осталось ' + megabytes(left) + ' из ' + megabytes(total) + '. Можно пользоваться приложением.' :
+      'Все модели перевода, ИИ-помощник, распознавание и голоса одной кнопкой: ' + megabytes(left) + '. Свободно на телефоне: ' + megabytes(downloads.freeBytes || 0) + '.';
   }
   function packRow(pack) {
     const box = document.createElement('div');
@@ -3183,7 +3355,10 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     const list = $('packList');
     list.replaceChildren();
     const packs = (Array.isArray(downloads.packs) ? downloads.packs : []).filter(pack => !pack.optional);
-    for (const pack of packs) list.append(packRow(pack));
+    // Translators have their own list with a choice; the standard one shows there.
+    for (const pack of packs) if (!(pack.kind === 'translation' && translatorPacks().length > 1)) list.append(packRow(pack));
+    renderTranslatorPacks();
+    renderEverything(downloads);
     const missing = packs.filter(pack => !pack.ready);
     const left = Math.max(0, (downloads.total || 0) - (downloads.done || 0));
     $('downloadsInfo').textContent = !missing.length ? 'Все модели на телефоне. Интернет больше не нужен.' :
@@ -3214,6 +3389,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     };
   }
   $('downloadAll').onclick = () => device.downloadAction('download-all');
+  $('downloadEverything').onclick = () => device.downloadAction('download-everything');
   $('previewRu').onclick = async () => {
     const button = $('previewRu');
     const wasPlaying = button.dataset.active === '1';
@@ -3897,6 +4073,319 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     if (taken < list.length) message('В окне перевода ' + taken + ' из ' + list.length + ' ' + plural(list.length, 'фразы', 'фраз', 'фраз') + ': больше 2000 символов не помещается.');
     else if (hintsOn()) message('Текст из журнала. Его можно исправить и перевести заново. Кнопка ⇄ поменяет языки местами, чтобы озвучить оригинал.');
   }
+
+  // ---- Comparing translators on one recording: the same phrases through each model, time and text side by side ----
+  const MAX_COMPARED = 60;
+  let modelsJob = null;
+  let modelsRun = null;
+  let modelsUnchecked = new Set();
+  function modelsAvailable() {
+    return !!(device && device.compareModels) && translatorPacks().length > 1;
+  }
+  const shortModel = title => String(title || '').replace(/^NLLB\s*/, '');
+  const sameText = (a, b) => String(a || '').trim() === String(b || '').trim();
+  function openModelsDialog(recording) {
+    const all = recordingEntries(recording).filter(e => String(e.source || '').trim());
+    if (!all.length) {
+      showRecStatus('В записи нет распознанных фраз. Сначала переведите её.', false);
+      return;
+    }
+    const [src, dst] = recordingDirection(recordingIndex.get(recording) || {}, all);
+    const entries = all.filter(e => e.from === src && e.to === dst);
+    if (!modelsRun || modelsRun.recording !== recording || modelsRun.src !== src) {
+      modelsRun = {
+        recording, src, dst, cut: entries.length > MAX_COMPARED,
+        phrases: entries.slice(0, MAX_COMPARED).map(e => ({ source: String(e.source).trim(), at: e.offsetMs || 0 })),
+        results: [], userBest: [], aiBest: [], route: '', fast: false
+      };
+      $('modelsPickBox').open = true;
+    }
+    $('modelsStatus').textContent = '';
+    renderModelsDialog();
+    if (!$('modelsDialog').open) $('modelsDialog').showModal();
+  }
+  function modelVotes(result, picks) {
+    if (!result.translations) return 0;
+    return picks.reduce((n, pick, i) => n + (pick && sameText(result.translations[i], pick) ? 1 : 0), 0);
+  }
+  function renderModelsDialog() {
+    const dialog = $('modelsDialog');
+    const y = dialog.scrollTop;
+    renderModelsContent();
+    dialog.scrollTop = y;
+  }
+  function renderModelsContent() {
+    const run = modelsRun;
+    if (!run) return;
+    const packs = translatorPacks();
+    const busy = !!modelsJob;
+    $('modelsIntro').textContent = phrasesLabel(run.phrases.length) + (run.cut ? ' (первые из записи)' : '') + ' · ' + direction2(run.src, run.dst) +
+      (hintsOn() ? '. Модели переводят по очереди, от меньшей к большей. Отдельно видно, сколько модель загружалась с диска и сколько переводила. Маршрут и «Быстрый перевод» берутся из настроек.' : '.');
+    const pick = $('modelsPick');
+    pick.replaceChildren();
+    for (const pack of packs) {
+      const label = document.createElement('label'),
+        box = document.createElement('input'),
+        name = document.createElement('span'),
+        size = document.createElement('small');
+      box.type = 'checkbox';
+      box.value = pack.id;
+      box.disabled = !pack.ready || busy;
+      box.checked = pack.ready && !modelsUnchecked.has(pack.id);
+      box.onchange = () => {
+        if (box.checked) modelsUnchecked.delete(pack.id);
+        else modelsUnchecked.add(pack.id);
+        renderModelsDialog();
+      };
+      label.dataset.ready = String(!!pack.ready);
+      name.textContent = pack.title;
+      size.textContent = megabytes(pack.bytes) + (pack.downloading ? ' · скачивается ' + Math.floor(100 * (pack.received || 0) / Math.max(1, pack.bytes)) + ' %' : pack.ready ? '' : ' · не скачана');
+      label.append(box, name, size);
+      pick.append(label);
+    }
+    const missing = packs.filter(pack => !pack.ready);
+    const downloading = missing.some(pack => pack.downloading);
+    $('modelsMissing').hidden = !missing.length;
+    $('modelsMissing').textContent = downloading ? 'Модели скачиваются. Когда загрузка закончится, их можно будет отметить.' :
+      'Не скачаны: ' + missing.map(pack => pack.title).join(', ') + ' (' + megabytes(missing.reduce((n, pack) => n + pack.bytes, 0)) + ').';
+    $('modelsGetAll').hidden = !missing.length || downloading;
+    const chosen = packs.filter(pack => pack.ready && !modelsUnchecked.has(pack.id));
+    $('modelsStart').hidden = busy;
+    $('modelsStart').disabled = !chosen.length;
+    $('modelsStart').textContent = run.results.length ? 'Сравнить заново' : chosen.length > 1 ? 'Сравнить ' + chosen.length + ' ' + plural(chosen.length, 'модель', 'модели', 'моделей') : 'Проверить модель';
+    $('modelsStop').hidden = !busy;
+    // Summary: one card per model with its times and how often its translation was the best.
+    const summary = $('modelsSummary');
+    summary.replaceChildren();
+    summary.hidden = !run.results.length;
+    $('modelsPickTitle').textContent = 'Модели для сравнения: ' + chosen.length + ' из ' + packs.length;
+    if (run.results.length) {
+      const ok = run.results.filter(r => !r.error);
+      const fastest = ok.length > 1 ? Math.min(...ok.map(r => r.ms)) : -1;
+      const votes = run.results.map(r => modelVotes(r, run.userBest));
+      const aiVotes = run.results.map(r => modelVotes(r, run.aiBest));
+      const topVotes = Math.max(0, ...votes);
+      const topAi = Math.max(0, ...aiVotes);
+      const voted = run.userBest.filter(Boolean).length;
+      const aiVoted = run.aiBest.filter(Boolean).length;
+      run.results.forEach((r, i) => {
+        const card = document.createElement('div');
+        card.className = 'model-sum';
+        const row = document.createElement('div'),
+          name = document.createElement('strong'),
+          size = document.createElement('span');
+        row.className = 'row';
+        size.className = 'size';
+        name.textContent = r.title;
+        size.textContent = megabytes(r.bytes);
+        row.append(name, size);
+        card.append(row);
+        const line = (html, cls) => {
+          const p = document.createElement('p');
+          if (cls) p.className = cls;
+          p.innerHTML = html;
+          card.append(p);
+        };
+        const esc = t => String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+        if (r.error) line(esc(r.error), 'err');
+        else {
+          const perPhrase = r.translations.length ? r.ms / r.translations.length : 0;
+          const time = 'перевод ' + seconds(r.ms) + ', ' + seconds(perPhrase) + ' на фразу';
+          line('Загрузка ' + seconds(r.loadMs) + ' · ' + (r.ms === fastest ? '<b>' + time + ' ⚡ быстрее всех</b>' : time));
+          const parts = [];
+          if (voted) parts.push(votes[i] === topVotes && topVotes > 0 ? '<b>ваш выбор ' + votes[i] + ' из ' + voted + ' ★</b>' : 'ваш выбор ' + votes[i] + ' из ' + voted);
+          if (aiVoted) parts.push(aiVotes[i] === topAi && topAi > 0 ? '<b>ИИ ' + aiVotes[i] + ' из ' + aiVoted + ' ★</b>' : 'ИИ ' + aiVotes[i] + ' из ' + aiVoted);
+          if (parts.length) line('Лучший перевод: ' + parts.join(' · '));
+        }
+        summary.append(card);
+      });
+    }
+    $('modelsHowTo').hidden = !run.results.length || !hintsOn();
+    $('modelsTools').hidden = !run.results.length;
+    const distinct = run.phrases.some((_, i) => new Set(run.results.filter(r => r.translations && r.translations[i] != null).map(r => r.translations[i].trim())).size > 1);
+    $('modelsAiJudge').hidden = busy || !aiAvailable() || run.results.filter(r => !r.error).length < 2 || !distinct;
+    // Phrases: the source, then each model's translation; tap the best one.
+    const list = $('modelsPhrases');
+    list.replaceChildren();
+    if (!run.results.length) return;
+    run.phrases.forEach((phrase, i) => {
+      const block = document.createElement('div');
+      block.className = 'model-phrase';
+      const src = document.createElement('p');
+      src.className = 'src';
+      src.lang = run.src;
+      const at = document.createElement('b');
+      at.textContent = (i + 1) + ' · ' + minutes(phrase.at);
+      src.append(at, phrase.source);
+      block.append(src);
+      for (const r of run.results) {
+        if (r.error || !r.translations || r.translations[i] == null) continue;
+        const text = r.translations[i];
+        const line = document.createElement('button');
+        line.type = 'button';
+        line.className = 'model-line';
+        const who = document.createElement('span'),
+          body = document.createElement('span'),
+          time = document.createElement('em');
+        who.className = 'who';
+        who.textContent = shortModel(r.title);
+        if (r.phraseMs && r.phraseMs[i] != null) {
+          time.textContent = seconds(r.phraseMs[i]);
+          who.append(time);
+        }
+        body.className = 'text';
+        body.lang = run.dst;
+        body.textContent = text;
+        const mine = run.userBest[i] && sameText(run.userBest[i], text);
+        const ai = run.aiBest[i] && sameText(run.aiBest[i], text);
+        if (mine || ai) {
+          const tag = document.createElement('small');
+          tag.className = 'tag';
+          tag.textContent = [mine ? '★ ваш выбор' : '', ai ? '★ выбор ИИ' : ''].filter(Boolean).join(' · ');
+          body.append(tag);
+        }
+        line.dataset.best = String(!!mine);
+        line.setAttribute('aria-pressed', String(!!mine));
+        line.onclick = () => {
+          run.userBest[i] = mine ? '' : text;
+          renderModelsDialog();
+        };
+        line.append(who, body);
+        block.append(line);
+      }
+      list.append(block);
+    });
+  }
+  function startModelsComparison() {
+    const run = modelsRun;
+    if (!run || modelsJob) return;
+    if (liveJob) {
+      $('modelsStatus').textContent = 'Сначала остановите перевод разговора.';
+      return;
+    }
+    speechStop();
+    const models = translatorPacks().filter(pack => pack.ready && !modelsUnchecked.has(pack.id)).map(pack => pack.id);
+    if (!models.length) return;
+    const controller = new AbortController();
+    modelsJob = { controller };
+    run.results = [];
+    run.aiBest = [];
+    $('modelsPickBox').open = false;
+    $('modelsStatus').textContent = 'Готовлю модели…';
+    renderModelsDialog();
+    const promise = device.compareModels({ from: run.src, to: run.dst, phrases: run.phrases.map(p => p.source), models }, (type, data) => {
+      if (modelsRun !== run) return;
+      if (type === 'step') {
+        $('modelsStatus').textContent = (data.count > 1 ? 'Модель ' + (data.index + 1) + ' из ' + data.count + ': ' : '') + data.title + ' · ' +
+          (data.done ? 'перевожу ' + data.done + ' из ' + data.total : 'загружаю…');
+      } else if (type === 'model') {
+        run.results.push(data);
+        renderModelsDialog();
+      }
+    }, controller.signal);
+    if (!promise) {
+      modelsJob = null;
+      $('modelsStatus').textContent = 'Обновите приложение, чтобы сравнивать модели.';
+      return;
+    }
+    promise.then(summary => {
+      if (modelsRun !== run) return;
+      run.route = summary.route || '';
+      run.fast = !!summary.fast;
+      const ok = run.results.filter(r => !r.error);
+      $('modelsStatus').textContent = ok.length ? 'Готово. Перевод ' + (run.route || '') + (run.fast ? ', быстрый режим' : '') + '.' : 'Ни одна модель не перевела запись.';
+    }, error => {
+      if (modelsRun === run) $('modelsStatus').textContent = error.name === 'AbortError' ? 'Сравнение остановлено.' : error.message;
+    }).finally(() => {
+      if (modelsJob && modelsJob.controller === controller) modelsJob = null;
+      renderModelsDialog();
+    });
+  }
+  async function judgeModelsWithAi() {
+    const run = modelsRun;
+    if (!run || modelsJob) return;
+    if (!aiReady()) {
+      $('modelsDialog').close();
+      offerAiDownload();
+      return;
+    }
+    const controller = new AbortController();
+    modelsJob = { controller };
+    renderModelsDialog();
+    try {
+      for (let i = 0; i < run.phrases.length; i++) {
+        if (controller.signal.aborted) break;
+        const texts = [...new Set(run.results.filter(r => !r.error && r.translations && r.translations[i] != null).map(r => r.translations[i].trim()))].filter(Boolean);
+        if (texts.length < 2) continue;
+        $('modelsStatus').textContent = 'ИИ-помощник оценивает фразу ' + (i + 1) + ' из ' + run.phrases.length + '…';
+        const answer = await device.aiPick({ from: run.src, to: run.dst, candidates: texts.map(t => ({ source: run.phrases[i].source, translation: t })) },
+          null, controller.signal);
+        if (answer && texts[answer.index] != null) run.aiBest[i] = texts[answer.index];
+        renderModelsDialog();
+      }
+      $('modelsStatus').textContent = 'ИИ-помощник отметил лучший перевод каждой фразы. Это подсказка: модель может ошибаться, особенно на шона.';
+    } catch (error) {
+      $('modelsStatus').textContent = error.name === 'AbortError' ? 'Оценка остановлена.' : error.message;
+    } finally {
+      if (modelsJob && modelsJob.controller === controller) modelsJob = null;
+      renderModelsDialog();
+    }
+  }
+  function modelsReport() {
+    const run = modelsRun;
+    if (!run) return '';
+    const info = recordingIndex.get(run.recording);
+    const lines = ['Shona Voice · сравнение моделей перевода', (info ? dayLabel(new Date(info.at)) + ', ' + hm(new Date(info.at)) + ' · ' : '') +
+      direction2(run.src, run.dst) + ' · ' + phrasesLabel(run.phrases.length) + (run.route ? ' · ' + run.route : '') + (run.fast ? ' · быстрый перевод' : ''), ''];
+    const voted = run.userBest.filter(Boolean).length;
+    const aiVoted = run.aiBest.filter(Boolean).length;
+    for (const r of run.results) {
+      if (r.error) {
+        lines.push(r.title + ': ошибка — ' + r.error);
+        continue;
+      }
+      lines.push(r.title + ' (' + megabytes(r.bytes) + '): загрузка ' + seconds(r.loadMs) + ', перевод ' + seconds(r.ms) + ', ' +
+        seconds(r.translations.length ? r.ms / r.translations.length : 0) + ' на фразу' +
+        (voted ? ', лучший (вы) ' + modelVotes(r, run.userBest) + ' из ' + voted : '') + (aiVoted ? ', лучший (ИИ) ' + modelVotes(r, run.aiBest) + ' из ' + aiVoted : ''));
+    }
+    run.phrases.forEach((phrase, i) => {
+      lines.push('', (i + 1) + '. [' + minutes(phrase.at) + '] ' + phrase.source);
+      for (const r of run.results) {
+        if (r.error || !r.translations || r.translations[i] == null) continue;
+        const marks = (run.userBest[i] && sameText(run.userBest[i], r.translations[i]) ? ' ★' : '') + (run.aiBest[i] && sameText(run.aiBest[i], r.translations[i]) ? ' (ИИ)' : '');
+        lines.push('   ' + shortModel(r.title) + ': ' + r.translations[i] + marks);
+      }
+    });
+    return lines.join('\n');
+  }
+  $('recCompareModels').onclick = () => openModelsDialog(openRecording);
+  $('modelsStart').onclick = startModelsComparison;
+  $('modelsStop').onclick = () => {
+    if (modelsJob) modelsJob.controller.abort();
+  };
+  $('modelsAiJudge').onclick = judgeModelsWithAi;
+  $('modelsCopy').onclick = () => copyText(modelsReport()).then(() => {
+    $('modelsStatus').textContent = 'Отчёт скопирован. Его можно вставить в мессенджер.';
+  }, () => {
+    $('modelsStatus').textContent = 'Не удалось скопировать отчёт.';
+  });
+  $('modelsGetAll').onclick = () => {
+    for (const pack of translatorPacks()) if (!pack.ready && !pack.downloading) device.downloadAction('download', pack.id);
+  };
+  $('modelsClose').onclick = () => $('modelsDialog').close();
+  $('modelsDialog').addEventListener('close', () => {
+    if (modelsJob) modelsJob.controller.abort();
+  });
+  $('modelsDialog').addEventListener('click', e => {
+    if (e.target === $('modelsDialog')) {
+      const r = $('modelsDialog').getBoundingClientRect();
+      if (e.clientX < r.left || e.clientY < r.top || e.clientX > r.right || e.clientY > r.bottom) $('modelsDialog').close();
+    }
+  });
+  window.addEventListener('nikita-variants', () => {
+    if ($('modelsDialog').open) renderModelsDialog();
+    if (openRecording) $('recCompareModels').hidden = !modelsAvailable() || !recPhrases.length;
+  });
   $('recorded').onplay = () => speechStop();
   window.addEventListener('pagehide', () => {
     invalidate();
