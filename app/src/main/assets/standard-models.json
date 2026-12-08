@@ -193,6 +193,22 @@
      "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
     }
    ]
+  },
+  {
+   "id": "gemma-4-e2b",
+   "kind": "ai-editor",
+   "title": "Gemma 4 E2B · ИИ-помощник",
+   "note": "Языковая модель Google Gemma 4 E2B для LiteRT-LM. Правит английский промежуточный перевод, учитывает соседние фразы и выбирает лучший вариант. Скачивается по желанию.",
+   "license": "Apache 2.0, Google",
+   "optional": true,
+   "files": [
+    {
+     "path": "gemma-4-e2b/gemma-4-E2B-it.litertlm",
+     "url": "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
+     "bytes": 2588147712,
+     "sha256": "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
+    }
+   ]
   }
  ]
 }

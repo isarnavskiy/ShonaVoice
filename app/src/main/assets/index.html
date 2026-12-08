@@ -482,6 +482,16 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
 /* Route comparison and the downloaded models. */
 .variant-label { color: var(--subtle); font-size: .72rem; line-height: 1.35; padding: 0 7px 2px 0; }
 .compare-bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.variants-btn.ai-btn, .linkbtn.ai-btn { color: var(--accent); }
+.variants-btn.ai-btn { border-color: var(--accent); }
+.variants-btn .ico, .ai-btn .ico { width: 17px; height: 17px; margin-right: 5px; }
+.variant-card .english { color: var(--subtle); font-size: .78rem; line-height: 1.35; }
+.variant-card[data-ai="true"] .badge { font-size: .62rem; letter-spacing: .02em; }
+.ai-pick-bar { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 2px 0 8px; }
+#aiSettings .ai-state { margin: 6px 0; font-size: .86rem; color: var(--muted); }
+#aiSettings progress { width: 100%; }
+.ai-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 4px 0 6px; }
+.ai-actions .primary { min-height: 40px; font-size: .86rem; padding: 0 16px; }
 #fixDialog { padding-bottom: 14px; }
 .fix-current { border-radius: 14px; background: var(--tint); padding: 10px 12px; margin-bottom: 10px; }
 .fix-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: .78rem; font-weight: 600; }
@@ -579,10 +589,11 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
         </div>
       </section>
       <div class="lang-alert" id="langHint" role="alert" hidden><p></p><div class="lang-alert-tools"><button type="button" class="primary" id="langHintFix"></button><button type="button" class="linkbtn" id="langHintKeep">Оставить</button></div></div>
-      <div class="compare-bar" id="compareBar" hidden><button type="button" class="variants-btn" id="compare">Другие варианты перевода</button><button type="button" class="variants-btn" id="rehearVoice" hidden>Расслышать заново</button></div>
+      <div class="compare-bar" id="compareBar" hidden><button type="button" class="variants-btn" id="compare">Другие варианты перевода</button><button type="button" class="variants-btn" id="rehearVoice" hidden>Расслышать заново</button><button type="button" class="variants-btn ai-btn" id="aiImprove" hidden><i data-i="spark"></i>Улучшить с ИИ</button></div>
       <section id="comparePanel" class="compare-panel surface" aria-labelledby="compareTitle" hidden>
         <div class="sec-head"><h2 id="compareTitle">Варианты перевода</h2><button type="button" class="linkbtn" id="compareClose"><i data-i="x"></i>Скрыть</button></div>
         <p class="compare-status" id="compareStatus" role="status"></p>
+        <div class="ai-pick-bar" id="compareAiBar" hidden><button type="button" class="linkbtn ai-btn" id="compareAiPick"><i data-i="spark"></i>Выбрать лучший с ИИ</button></div>
         <div id="compareList"></div>
       </section>
       <div class="live-bar" id="liveBar">
@@ -651,6 +662,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
               <button type="button" class="icon" id="recMenuButton" aria-label="Ещё: перевести заново или удалить" aria-haspopup="menu" aria-expanded="false"><i data-i="more"></i></button>
               <div class="menu" id="recMenu" role="menu" hidden>
                 <button type="button" role="menuitem" id="recToTranslator"><i data-i="use"></i>Открыть текст в окне перевода</button>
+                <button type="button" role="menuitem" id="recAiImprove" hidden><i data-i="spark"></i>Улучшить весь перевод с ИИ</button>
                 <button type="button" role="menuitem" id="recRetranslate"><i data-i="live"></i>Перевести запись заново</button>
                 <button type="button" role="menuitem" id="recRetranslateOther"><i data-i="swap"></i><span></span></button>
                 <button type="button" role="menuitem" id="recDelete" class="danger"><i data-i="trash"></i>Удалить эту запись</button>
@@ -707,6 +719,8 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     <button type="button" class="linkbtn" id="fixAgain"><i data-i="history"></i>Расслышать заново</button>
     <button type="button" class="linkbtn" id="fixTranslations"><i data-i="swap"></i>Другие переводы этого текста</button>
     <button type="button" class="linkbtn" id="fixToTranslator"><i data-i="use"></i>Открыть в окне перевода</button>
+    <button type="button" class="linkbtn ai-btn" id="fixAiImprove" hidden><i data-i="spark"></i>Улучшить с ИИ</button>
+    <button type="button" class="linkbtn ai-btn" id="fixAiPick" hidden><i data-i="spark"></i>Выбрать лучший с ИИ</button>
   </div>
   <details class="fix-own" id="fixOwn">
     <summary>Написать, что сказано, самому</summary>
@@ -741,6 +755,19 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
       <div class="voice-choice"><label for="routeSnRu">Шона → русский</label><select id="routeSnRu"><option value="pivot">Через английский</option><option value="direct">Напрямую</option></select></div>
       <div class="voice-choice"><label for="routeRuSn">Русский → шона</label><select id="routeRuSn"><option value="direct">Напрямую</option><option value="pivot">Через английский</option></select></div>
       </div>
+    </section>
+    <section class="settings-block" id="aiSettings" aria-labelledby="aiTitle" hidden>
+      <h3 id="aiTitle">ИИ-помощник</h3>
+      <p class="hint">Gemma 4 E2B от Google работает на телефоне без интернета. Она сравнивает варианты перевода, учитывает соседние фразы и правит английский промежуточный перевод, а NLLB переводит исправленный текст. Нужна для кнопок «Улучшить с ИИ» и «Выбрать лучший».</p>
+      <p class="ai-state" id="aiState" role="status"></p>
+      <progress id="aiProgress" max="1" value="0" hidden></progress>
+      <div class="ai-actions">
+        <button type="button" class="primary" id="aiDownload">Скачать</button>
+        <button type="button" class="linkbtn" id="aiCancel" hidden>Остановить</button>
+        <button type="button" class="linkbtn" id="aiDelete" hidden><i data-i="trash"></i>Удалить</button>
+      </div>
+      <label class="checkline"><span><strong>Сам выбирать лучший вариант</strong><small class="hint">Когда найдено несколько вариантов перевода или расшифровки, ИИ-помощник отмечает самый подходящий. Его можно поменять нажатием.</small></span><input type="checkbox" id="aiAutoPick" checked></label>
+      <p class="fine hint">Модель занимает 2,4 ГБ. Лучше всего работает на телефонах с 8 ГБ оперативной памяти и больше. Первый запуск после открытия приложения занимает 10–20 секунд.</p>
     </section>
     <section class="settings-block" aria-labelledby="voiceSettings">
       <h3 id="voiceSettings">Голос и запись</h3>
@@ -1036,6 +1063,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     settings: '<path d="M3 7h6m5 0h7M3 17h11m5 0h2"/><circle cx="11.5" cy="7" r="2.5"/><circle cx="16.5" cy="17" r="2.5"/>',
     x: '<path d="m6 6 12 12M6 18 18 6"/>',
     fix: '<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-4-4L4 16z"/><path d="m14 6 4 4"/>',
+    spark: '<path d="M12 3.5 13.9 9l5.6 2-5.6 2L12 18.5 10.1 13l-5.6-2 5.6-2zM18.5 3v3.5M16.8 4.75h3.4M5.5 17v3M4 18.5h3"/>',
     search: '<circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/>',
     moon: '<path d="M20.8 14.1A9 9 0 0 1 9.9 3.2 9 9 0 1 0 20.8 14.1Z"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>',
@@ -1208,6 +1236,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     $('copy').disabled = $('save').disabled = $('listen').disabled = !result || voiceBusy || pending;
     $('compare').disabled = !compareJob && (!val.trim() || !result || voiceBusy || pending);
     $('rehearVoice').hidden = !(device && device.rehearPhrase && voiceRecording && voiceDraft && result) || voiceBusy || pending;
+    $('aiImprove').disabled = $('aiImprove').dataset.busy !== '1' && (!val.trim() || !result || voiceBusy || pending);
     $('clear').disabled = !val || voiceBusy;
     const count = units(val).length;
     $('counter').textContent = count + ' / ' + MAX_INPUT;
@@ -2067,6 +2096,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     $('recRetranslateOther').lastChild.textContent = 'Говорили ' + inLang[dst] + ': перевести ' + fromLang[dst];
     $('recRetranslate').lastChild.textContent = entries.length ? 'Перевести запись заново' : 'Перевести запись';
     $('recToTranslator').hidden = !entries.length;
+    $('recAiImprove').hidden = !aiAvailable() || !entries.length;
     // Phrases
     const list = $('recPhrases');
     list.replaceChildren();
@@ -2108,7 +2138,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
         fix.innerHTML = icon('fix');
         fix.title = 'Исправить фразу';
         fix.setAttribute('aria-label', 'Исправить фразу ' + minutes(e.offsetMs || 0) + ': расслышать заново и выбрать вариант');
-        fix.onclick = () => openPhraseFix(recordingPhraseFix(openRecording, e, entries[index + 1], src, dst));
+        fix.onclick = () => openPhraseFix(recordingPhraseFix(openRecording, e, entries[index + 1], src, dst, entries.slice(Math.max(0, index - 3), index)));
         row.append(fix);
       }
       list.append(row);
@@ -3101,6 +3131,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     variantInfo = info && Array.isArray(info.ruVoices) ? info : null;
     document.querySelectorAll('.needs-variants').forEach(n => n.hidden = !variantInfo);
     $('compareBar').hidden = !(device && device.translationVariants);
+    renderAi();
     if (!variantInfo) return;
     for (const id of ['routeSnRu', 'routeRuSn']) {
       $(id).value = loadPreference(id, variantDefaults[id]);
@@ -3151,7 +3182,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
   function renderPacks(downloads) {
     const list = $('packList');
     list.replaceChildren();
-    const packs = Array.isArray(downloads.packs) ? downloads.packs : [];
+    const packs = (Array.isArray(downloads.packs) ? downloads.packs : []).filter(pack => !pack.optional);
     for (const pack of packs) list.append(packRow(pack));
     const missing = packs.filter(pack => !pack.ready);
     const left = Math.max(0, (downloads.total || 0) - (downloads.done || 0));
@@ -3169,7 +3200,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     detail
   }) => {
     renderVariants(detail);
-    const packs = detail && detail.downloads && Array.isArray(detail.downloads.packs) ? detail.downloads.packs : [];
+    const packs = (detail && detail.downloads && Array.isArray(detail.downloads.packs) ? detail.downloads.packs : []).filter(pack => !pack.optional);
     if (packs.length && packs.every(pack => pack.ready) && Array.isArray(cap.missing) && cap.missing.length) refreshMode();
   });
   for (const id of ['routeSnRu', 'routeRuSn', 'ruVoiceChoice']) {
@@ -3216,14 +3247,17 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
       note = document.createElement('small'),
       say = document.createElement('span');
     badge.className = 'badge';
-    badge.textContent = String(number);
+    badge.textContent = item.ai ? 'ИИ' : String(number);
+    if (item.ai) card.dataset.ai = 'true';
     text.className = 'text';
     text.lang = variantFor.dst;
     text.textContent = item.text;
     note.className = 'tech-info';
     note.textContent = item.route + (item.note ? ' · ' + item.note : '');
     body.className = 'body';
-    body.append(text, note);
+    body.append(text);
+    if (item.english) body.append(englishLine(item.english));
+    body.append(note);
     say.className = 'say';
     say.setAttribute('role', 'button');
     say.setAttribute('aria-label', 'Озвучить вариант ' + number);
@@ -3242,6 +3276,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     return card;
   }
   function markChosen() {
+    renderCompareAi();
     $('compareList').querySelectorAll('.variant-card').forEach(card => {
       const on = card.dataset.text === result;
       card.dataset.chosen = String(on);
@@ -3256,9 +3291,16 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     showVariant(label);
     device.chooseTranslation(variantFor.text, variantFor.src, variantFor.dst, item.text, label);
     markChosen();
-    $('compareStatus').textContent = 'Оставлен вариант ' + number + (hintsOn() ? '. Он сохранён в журнале вместо прежнего.' : '.');
+    $('compareStatus').textContent = (item.ai ? 'Оставлен вариант ИИ-помощника' : 'Оставлен вариант ' + number) + (hintsOn() ? '. Он сохранён в журнале вместо прежнего.' : '.');
   }
-  const Variants_label = item => (variantInfo && variantInfo.translator || 'NLLB 1.3B') + ' · ' + item.route + (item.note ? ' · ' + item.note : '') + ' · выбран вручную';
+  const Variants_label = item => item.variant ? item.variant + ' · ' + (variantInfo && variantInfo.translator || 'NLLB 1.3B') : (variantInfo && variantInfo.translator || 'NLLB 1.3B') + ' · ' + item.route + (item.note ? ' · ' + item.note : '') + ' · выбран вручную';
+  function englishLine(english) {
+    const line = document.createElement('span');
+    line.className = 'english';
+    line.lang = 'en';
+    line.textContent = 'Английский: ' + english;
+    return line;
+  }
   function closeVariants() {
     if (compareJob) compareJob.abort();
     $('comparePanel').hidden = true;
@@ -3282,6 +3324,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     controls();
     $('compareStatus').textContent = 'Ищу варианты… Первый появится через несколько секунд.';
     let count = 0;
+    let finished = false;
     try {
       const done = device.translationVariants(text, variantFor.src, variantFor.dst, item => {
         if (!variantFor || variantFor.text !== text) return;
@@ -3291,6 +3334,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
       }, ctrl.signal);
       if (!done) throw new Error('Эта версия приложения не умеет искать варианты.');
       await done;
+      finished = true;
       $('compareStatus').textContent = count > 1 ? 'Вариантов: ' + count + '. Нажмите на подходящий, чтобы оставить его.' : 'Других вариантов модель не нашла.';
     } catch (e) {
       $('compareStatus').textContent = e.name === 'AbortError' ? (count ? 'Поиск остановлен. Вариантов: ' + count + '.' : 'Поиск остановлен.') : e.message;
@@ -3301,6 +3345,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
         controls();
       }
     }
+    if (finished && count > 1 && aiAutoPick()) aiPickVariants();
   };
   $('compareClose').onclick = closeVariants;
   // ---- Fixing one recorded phrase: hear it again, keep another reading or translation, or write it yourself ----
@@ -3322,9 +3367,10 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     if (r && r.ms) end = Math.min(end, r.ms);
     return [Math.max(0, e.offsetMs - 250), end];
   }
-  function recordingPhraseFix(recording, e, next, src, dst) {
+  function recordingPhraseFix(recording, e, next, src, dst, before) {
     const [fromMs, toMs] = phraseWindow(e, next, recordingIndex.get(recording));
     return {
+      context: (before || []).map(p => p.from === 'ru' ? p.source : p.translation),
       recording,
       fromMs,
       toMs,
@@ -3406,7 +3452,13 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     note.className = 'tech-info';
     note.textContent = item.label || '';
     body.className = 'body';
-    body.append(text, heard, note);
+    body.append(text, heard);
+    if (item.english) body.append(englishLine(item.english));
+    body.append(note);
+    if (item.ai) {
+      card.dataset.ai = 'true';
+      badge.textContent = 'ИИ';
+    }
     say.className = 'say';
     say.setAttribute('role', 'button');
     say.setAttribute('aria-label', 'Озвучить вариант ' + number);
@@ -3432,6 +3484,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     const card = fixCard(item, ++fixCount);
     $('fixList').append(card);
     markFix();
+    renderFixAi();
     return card;
   }
   function keepFix(item, number) {
@@ -3448,7 +3501,12 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
   }
   function fixBusy(busy) {
     $('fixStop').hidden = !busy;
-    for (const id of ['fixAgain', 'fixTranslations', 'fixTranslate']) $(id).disabled = busy;
+    for (const id of ['fixAgain', 'fixTranslations', 'fixTranslate', 'fixAiImprove', 'fixAiPick']) $(id).disabled = busy;
+    renderFixAi();
+  }
+  function renderFixAi() {
+    $('fixAiImprove').hidden = !aiAvailable();
+    $('fixAiPick').hidden = !aiAvailable() || $('fixList').children.length < 2;
   }
   async function runFix(kind) {
     const ctx = fixCtx;
@@ -3458,6 +3516,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     fixBusy(true);
     const before = fixCount;
     const found = () => fixCount - before;
+    let autoPickAfter = false;
     const status = $('fixStatus');
     try {
       if (kind === 'hear') {
@@ -3470,6 +3529,33 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
         if (!done) throw new Error('Эта версия приложения не умеет расслышать фразу заново.');
         await done;
         status.textContent = fixCount > 1 ? 'Вариантов: ' + fixCount + '. Нажмите на подходящий, чтобы оставить его.' : 'Других расшифровок не нашлось. Попробуйте другие переводы или напишите фразу сами.';
+        if (fixCount > 1 && aiAutoPick()) autoPickAfter = true;
+      } else if (kind === 'ai') {
+        status.textContent = aiSteps.thinking;
+        const alternatives = [...new Set([...$('fixList').children].map(card => card.dataset.source))].filter(source => fixKey(source) !== fixKey(ctx.source)).slice(0, 3);
+        const answer = await device.aiImprove({ from: ctx.src, to: ctx.dst, text: ctx.source, alternatives, context: ctx.context || [], spoken: true }, step => {
+          if (fixCtx === ctx) status.textContent = aiSteps[step] || status.textContent;
+        }, ctrl.signal);
+        if (fixCtx !== ctx) return;
+        const item = { source: ctx.source, translation: answer.translation, english: answer.english, label: 'ИИ-помощник', variant: answer.variant + ' · ' + (variantInfo && variantInfo.translator || 'NLLB 1.3B'), ai: true };
+        const card = addFix(item);
+        card.scrollIntoView({ block: 'nearest' });
+        keepFix(item, 'ИИ');
+        status.textContent = 'ИИ-помощник предложил перевод, он оставлен' + (hintsOn() ? '. Можно выбрать другой вариант нажатием.' : '.');
+      } else if (kind === 'pick') {
+        const cards = [...$('fixList').children];
+        if (cards.length < 2) return;
+        status.textContent = 'ИИ-помощник выбирает лучший вариант…';
+        const answer = await device.aiPick({ from: ctx.src, to: ctx.dst, candidates: cards.map(card => ({ source: card.dataset.source, translation: card.dataset.translation })), context: ctx.context || [] }, step => {
+          if (fixCtx === ctx && step === 'english') status.textContent = 'ИИ-помощник: перевожу варианты на английский, чтобы сравнить…';
+        }, ctrl.signal);
+        if (fixCtx !== ctx) return;
+        const card = cards[answer.index];
+        if (!card) return;
+        card.click();
+        tagAiPick($('fixList'), card);
+        card.scrollIntoView({ block: 'nearest' });
+        status.textContent = 'ИИ-помощник выбрал вариант ' + (answer.index + 1) + '. Он оставлен, можно выбрать другой.';
       } else if (kind === 'translations') {
         const source = ctx.source;
         status.textContent = 'Ищу другие переводы этого текста…';
@@ -3505,6 +3591,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
         fixBusy(false);
       }
     }
+    if (autoPickAfter && fixCtx === ctx) runFix('pick');
   }
   function openPhraseFix(ctx) {
     if (!canFixPhrases() || !ctx.recording) return;
@@ -3524,6 +3611,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     $('fixText').value = ctx.source;
     $('fixOwn').open = false;
     $('fixToTranslator').hidden = !!ctx.inTranslator;
+    renderFixAi();
     $('fixStatus').textContent = '';
     renderFixCurrent();
     if (!$('fixDialog').open) $('fixDialog').showModal();
@@ -3539,6 +3627,8 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     runFix('hear');
   };
   $('fixTranslations').onclick = () => runFix('translations');
+  $('fixAiImprove').onclick = () => aiReady() ? runFix('ai') : ($('fixDialog').close(), offerAiDownload());
+  $('fixAiPick').onclick = () => aiReady() ? runFix('pick') : ($('fixDialog').close(), offerAiDownload());
   $('fixTranslate').onclick = () => runFix('own');
   $('fixClose').onclick = () => $('fixDialog').close();
   $('fixDialog').addEventListener('close', () => {
@@ -3557,6 +3647,209 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     if (ctx) openInTranslator([{ from: ctx.src, to: ctx.dst, source: ctx.source, translation: ctx.translation }]);
   };
   $('recToTranslator').onclick = () => openInTranslator(recPhrases);
+  // ---- The AI editor: Gemma 4 E2B on the phone improves a translation, picks the best variant, edits a talk ----
+  const AI_PACK = 'gemma-4-e2b';
+  function aiPack() {
+    const packs = variantInfo && variantInfo.downloads && Array.isArray(variantInfo.downloads.packs) ? variantInfo.downloads.packs : [];
+    return packs.find(pack => pack.id === AI_PACK) || null;
+  }
+  function aiAvailable() {
+    return !!(device && device.aiImprove && aiPack());
+  }
+  function aiReady() {
+    const pack = aiPack();
+    return aiAvailable() && !!pack.ready;
+  }
+  function aiAutoPick() {
+    return aiReady() && $('aiAutoPick').checked;
+  }
+  const aiSteps = {
+    english: 'ИИ-помощник: NLLB готовит английские варианты…',
+    thinking: 'ИИ-помощник думает… Первый раз модель загружается 10–20 секунд.',
+    translating: 'ИИ-помощник: перевожу исправленный текст…'
+  };
+  let aiJob = null;
+  $('aiAutoPick').checked = loadPreference('aiAutoPick', true);
+  $('aiAutoPick').onchange = () => store('aiAutoPick', $('aiAutoPick').checked);
+  function renderAi() {
+    const available = aiAvailable();
+    const pack = aiPack();
+    $('aiSettings').hidden = !available;
+    $('aiImprove').hidden = !available || !(device && device.translationVariants);
+    renderCompareAi();
+    $('recAiImprove').hidden = !available || !recPhrases.length;
+    if (!available) return;
+    const percent = Math.floor(100 * (pack.received || 0) / Math.max(1, pack.bytes));
+    $('aiState').textContent = pack.downloading ? 'Скачивается: ' + percent + ' % из ' + megabytes(pack.bytes) + '.' : pack.ready ? 'Скачан, работает без интернета.' : pack.error || 'Не скачан. Свободно на телефоне: ' + megabytes(variantInfo.downloads.freeBytes || 0) + '.';
+    $('aiState').classList.toggle('pack-error', !pack.ready && !pack.downloading && !!pack.error);
+    $('aiProgress').hidden = !pack.downloading;
+    $('aiProgress').max = Math.max(1, pack.bytes);
+    $('aiProgress').value = Math.min(pack.received || 0, pack.bytes);
+    $('aiDownload').hidden = !!pack.ready || !!pack.downloading;
+    $('aiDownload').textContent = (pack.error ? 'Повторить скачивание' : 'Скачать') + ' · ' + megabytes(pack.bytes);
+    $('aiCancel').hidden = !pack.downloading;
+    $('aiDelete').hidden = !pack.ready;
+  }
+  function renderCompareAi() {
+    const cards = $('compareList').querySelectorAll('.variant-card').length;
+    $('compareAiBar').hidden = !aiAvailable() || cards < 2;
+  }
+  $('aiDownload').onclick = () => device.downloadAction('download', AI_PACK);
+  $('aiCancel').onclick = () => device.downloadAction('cancel', AI_PACK);
+  confirmTwice($('aiDelete'), 'Точно удалить? Нажмите ещё раз', () => device.downloadAction('delete', AI_PACK));
+  // A button that needs the AI editor before it is downloaded opens its settings.
+  function offerAiDownload() {
+    openModal(false);
+    setTimeout(() => {
+      $('aiSettings').scrollIntoView({ block: 'start' });
+      $('aiState').textContent = 'Чтобы ИИ-помощник заработал, скачайте его. ' + $('aiState').textContent;
+      if (!$('aiDownload').hidden) $('aiDownload').focus();
+    }, 60);
+  }
+  function setAiButton(busy) {
+    $('aiImprove').dataset.busy = busy ? '1' : '';
+    $('aiImprove').innerHTML = icon('spark') + (busy ? 'Остановить ИИ' : 'Улучшить с ИИ');
+    controls();
+    $('compareAiPick').disabled = busy;
+  }
+  // Marks the card the AI editor picked.
+  function tagAiPick(list, card) {
+    list.querySelectorAll('.ai-tag').forEach(tag => tag.remove());
+    const tag = document.createElement('small');
+    tag.className = 'ai-tag english';
+    tag.textContent = '★ Выбор ИИ-помощника';
+    card.querySelector('.body').append(tag);
+  }
+  // The translation on the screen improved by the AI editor; the old one stays in the list to go back to.
+  $('aiImprove').onclick = async () => {
+    if (aiJob) {
+      aiJob.abort();
+      return;
+    }
+    if (!aiReady()) {
+      offerAiDownload();
+      return;
+    }
+    const text = $('input').value.trim();
+    if (!text || !result || pending || phase !== 'idle') return;
+    if (compareJob) compareJob.abort();
+    speechStop();
+    const list = $('compareList');
+    if (!variantFor || variantFor.text !== text || variantFor.src !== from || $('comparePanel').hidden) {
+      list.replaceChildren();
+      variantFor = { text, src: from, dst: dest() };
+      $('comparePanel').hidden = false;
+      list.append(variantCard({ text: result, route: 'прежний перевод', note: '' }, 1));
+      markChosen();
+    }
+    const job = variantFor;
+    const ctrl = new AbortController();
+    aiJob = ctrl;
+    setAiButton(true);
+    const status = $('compareStatus');
+    status.textContent = aiSteps.thinking;
+    try {
+      const answer = await device.aiImprove({ from: job.src, to: job.dst, text, spoken: voiceDraft, alternatives: [], context: [] }, step => {
+        if (variantFor === job) status.textContent = aiSteps[step] || status.textContent;
+      }, ctrl.signal);
+      if (variantFor !== job) return;
+      const item = { text: answer.translation, route: 'ИИ-помощник', note: '', english: answer.english, ai: true, variant: answer.variant };
+      let card = [...list.querySelectorAll('.variant-card')].find(c => c.dataset.text === item.text);
+      if (!card) {
+        card = variantCard(item, list.children.length + 1);
+        list.prepend(card);
+      }
+      chooseVariant(item, 0);
+      card.scrollIntoView({ block: 'nearest' });
+      status.textContent = 'ИИ-помощник предложил перевод, он оставлен' + (hintsOn() ? '. Прежний перевод в списке: нажмите на него, чтобы вернуть.' : '.');
+    } catch (e) {
+      if (variantFor === job) status.textContent = e.name === 'AbortError' ? 'Остановлено.' : e.message;
+    } finally {
+      if (aiJob === ctrl) {
+        aiJob = null;
+        setAiButton(false);
+      }
+    }
+  };
+  // The AI editor picks the most sensible of the variants found for the text on the screen.
+  async function aiPickVariants() {
+    const list = $('compareList');
+    const cards = [...list.querySelectorAll('.variant-card')];
+    if (!variantFor || cards.length < 2 || aiJob || compareJob) return;
+    if (!aiReady()) {
+      offerAiDownload();
+      return;
+    }
+    const job = variantFor;
+    const ctrl = new AbortController();
+    aiJob = ctrl;
+    setAiButton(true);
+    const status = $('compareStatus');
+    status.textContent = 'ИИ-помощник выбирает лучший вариант…';
+    try {
+      const answer = await device.aiPick({ from: job.src, to: job.dst, candidates: cards.map(card => ({ source: job.text, translation: card.dataset.text })), context: [] }, step => {
+        if (variantFor === job && step === 'english') status.textContent = 'ИИ-помощник: перевожу варианты на английский, чтобы сравнить…';
+      }, ctrl.signal);
+      if (variantFor !== job || !cards[answer.index] || !cards[answer.index].isConnected) return;
+      cards[answer.index].click();
+      tagAiPick(list, cards[answer.index]);
+      status.textContent = 'ИИ-помощник выбрал вариант ' + (answer.index + 1) + (hintsOn() ? '. Он оставлен; можно выбрать другой нажатием.' : '.');
+    } catch (e) {
+      if (variantFor === job) status.textContent = e.name === 'AbortError' ? 'Остановлено.' : e.message;
+    } finally {
+      if (aiJob === ctrl) {
+        aiJob = null;
+        setAiButton(false);
+      }
+    }
+  }
+  $('compareAiPick').onclick = () => aiPickVariants();
+  // Every phrase of a talk edited by the AI editor, with the phrases before each one as context.
+  function aiImproveRecording(recording) {
+    if (!aiReady()) {
+      offerAiDownload();
+      return;
+    }
+    if (retranslating) {
+      showRecStatus('Подождите: запись уже переводится.', false);
+      return;
+    }
+    if (liveJob) {
+      showRecStatus('Сначала остановите перевод разговора.', false);
+      return;
+    }
+    speechStop();
+    const controller = new AbortController();
+    const job = { recording, controller };
+    retranslating = job;
+    let changed = 0;
+    const stages = {
+      english: 'Готовлю английские варианты',
+      thinking: 'ИИ-помощник правит',
+      translating: 'Перевожу исправленное'
+    };
+    showRecStatus('ИИ-помощник готовится… Первый раз модель загружается 10–20 секунд.', true);
+    const promise = device.aiRecording(recording, (type, e) => {
+      if (type === 'progress' && openRecording === recording) showRecStatus(stages[e.stage] + ': фраза ' + Math.min(e.done + 1, e.total) + ' из ' + e.total + '…', true);else if (type === 'phrase') {
+        changed++;
+        if (openRecording === recording) renderRecordingView();
+      }
+    }, controller.signal);
+    if (!promise) {
+      retranslating = null;
+      showRecStatus('Эта версия приложения не умеет улучшать перевод с ИИ.', false);
+      return;
+    }
+    promise.then(value => value.phrases ? 'Готово: ИИ-помощник обновил ' + phrasesLabel(value.phrases) + '.' : 'Перевод не изменился.', error => error.name === 'AbortError' ? 'Остановлено. Уже обновлено фраз: ' + changed + '.' : error.message).then(text => {
+      if (retranslating === job) retranslating = null;
+      if (!$('journal').hidden && !openRecording) renderJournal();
+      if (openRecording === recording) {
+        renderRecordingView();
+        showRecStatus(text, false);
+      } else message(text);
+    });
+  }
+  $('recAiImprove').onclick = () => aiImproveRecording(openRecording);
   // ---- Journal text back in the translator: edit it, translate again, listen in either language ----
   function openInTranslator(entries) {
     const list = entries.filter(e => e && typeof e.source === 'string' && e.source.trim() && typeof e.translation === 'string');

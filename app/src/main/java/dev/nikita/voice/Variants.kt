@@ -12,6 +12,10 @@ internal object Variants {
     const val RUSSIAN_ASR = "gigaam-ru"
     /** Whisper tiny, used only to tell Russian speech from Shona. */
     const val LANGUAGE_ID = "whisper-tiny"
+    /** Optional on-device language model that edits the English pivot and picks the best variant. */
+    const val AI_EDITOR = "gemma-4-e2b"
+    const val AI_EDITOR_FILE = "gemma-4-E2B-it.litertlm"
+    const val AI_EDITOR_LABEL = "Gemma 4 E2B"
     const val RUSSIAN_VOICE_KIND = "voice-ru"
     const val DEFAULT_RUSSIAN_VOICE = "piper-ru-irina"
 

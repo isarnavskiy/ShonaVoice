@@ -201,6 +201,33 @@ if (!Promise.prototype.finally) {
       recentTranslations.set(JSON.stringify([choice.from, choice.to, choice.source]), { value: choice.translation, variant: choice.variant || '' });
       return native.journalReplacePhrase(JSON.stringify(choice));
     },
+    // The optional on-device AI editor. Each returns null when this Android build has no editor.
+    // aiImprove: {from, to, text, alternatives?, context?, spoken?} -> {translation, english, variant}.
+    aiImprove(job, onStep, signal) {
+      if (typeof native.aiImprove !== 'function') return null;
+      return request(id => native.aiImprove(id, JSON.stringify(job)), (type, value) => {
+        if (type === 'ai-step' && onStep) onStep(value);
+      }, signal).promise.then(value => JSON.parse(value));
+    },
+    // aiPick: {from, to, candidates: [{source, translation}], context?} -> {index}.
+    aiPick(job, onStep, signal) {
+      if (typeof native.aiPick !== 'function') return null;
+      return request(id => native.aiPick(id, JSON.stringify(job)), (type, value) => {
+        if (type === 'ai-step' && onStep) onStep(value);
+      }, signal).promise.then(value => JSON.parse(value));
+    },
+    // Every phrase of a saved talk: onEvent('progress' | 'phrase', data). Resolves with {phrases}.
+    aiRecording(recording, onEvent, signal) {
+      if (typeof native.aiRecording !== 'function') return null;
+      return request(id => native.aiRecording(id, recording), (type, value) => {
+        try {
+          if (type === 'ai-progress') onEvent('progress', JSON.parse(value));else if (type === 'ai-phrase') onEvent('phrase', JSON.parse(value));
+        } catch (_unused) {}
+      }, signal).promise.then(value => {
+        recentTranslations.clear();
+        return JSON.parse(value);
+      });
+    },
     // Comparing models, routes and voices (test build). Absent in older Android builds.
     variants() {
       if (typeof native.variants !== 'function') return null;

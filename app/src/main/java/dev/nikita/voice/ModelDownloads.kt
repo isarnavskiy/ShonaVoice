@@ -21,8 +21,9 @@ import java.util.zip.ZipInputStream
  */
 internal class ModelDownloads(private val root: File, catalog: String) {
     data class Entry(val path: String, val url: String, val bytes: Long, val sha256: String, val unzip: String?)
+    /** [optional] packs (the AI editor) are downloaded only on request and never block the app. */
     data class Pack(val id: String, val kind: String, val title: String, val note: String, val license: String,
-                    val files: List<Entry>) {
+                    val files: List<Entry>, val optional: Boolean = false) {
         val bytes: Long get() = files.sumOf { it.bytes }
     }
 
@@ -70,7 +71,7 @@ internal class ModelDownloads(private val root: File, catalog: String) {
         for (pack in packs) {
             val running = jobs[pack.id]?.isDone == false
             list.put(JSONObject().put("id", pack.id).put("kind", pack.kind).put("title", pack.title)
-                .put("note", pack.note).put("license", pack.license).put("bytes", pack.bytes)
+                .put("note", pack.note).put("license", pack.license).put("bytes", pack.bytes).put("optional", pack.optional)
                 .put("ready", !running && isReady(pack))
                 .put("downloading", running).put("received", received[pack.id] ?: 0L)
                 .put("error", errors[pack.id] ?: ""))
@@ -80,20 +81,21 @@ internal class ModelDownloads(private val root: File, catalog: String) {
             .put("busy", busy()).put("error", error()).put("freeBytes", root.usableSpace)
     }
 
-    /** Packs not yet downloaded and verified. */
-    fun missing(): List<Pack> = packs.filterNot(::isReady)
+    /** Standard packs not yet downloaded and verified. */
+    fun missing(): List<Pack> = packs.filter { !it.optional && !isReady(it) }
 
     fun busy(): Boolean = jobs.values.any { !it.isDone }
 
     /** The first error of the last run, or "" while downloads succeed. */
-    fun error(): String = packs.firstNotNullOfOrNull { errors[it.id] } ?: ""
+    fun error(): String = packs.filterNot { it.optional }.firstNotNullOfOrNull { errors[it.id] } ?: ""
 
     /** Bytes on disk and in total for the whole standard set; a shared file counts once. */
     fun progress(): Pair<Long, Long> {
-        val files = packs.flatMap { it.files }.distinctBy { it.path }
+        val standard = packs.filterNot { it.optional }
+        val files = standard.flatMap { it.files }.distinctBy { it.path }
         val total = files.sumOf { it.bytes }
         val done = files.filter(::present).sumOf { it.bytes } +
-            packs.filter { jobs[it.id]?.isDone == false }.sumOf { pack ->
+            standard.filter { jobs[it.id]?.isDone == false }.sumOf { pack ->
                 (received[pack.id] ?: 0L) - pack.files.filter(::present).sumOf { it.bytes }
             }.coerceAtLeast(0L)
         return minOf(done, total) to total
@@ -307,7 +309,7 @@ internal class ModelDownloads(private val root: File, catalog: String) {
                     entry.unzip?.let { require(File(root, it).canonicalPath.startsWith(prefix)) }
                     require(entry.url.startsWith("https://")) { "Недопустимый адрес в каталоге." }
                     entry
-                })
+                }, p.optBoolean("optional", false))
         }
     }
 

@@ -17,8 +17,8 @@ android {
         applicationId = "dev.nikita.voice.offline"
         minSdk = 26
         targetSdk = 34
-        versionCode = 25
-        versionName = "1.8.0"
+        versionCode = 26
+        versionName = "1.9.0"
         ndk { abiFilters += "arm64-v8a" }
         manifestPlaceholders["appLabel"] = "Shona Voice"
     }
@@ -61,6 +61,8 @@ kotlin {
 }
 dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+    // On-device language model runtime for the optional AI editor (Gemma 4 E2B, .litertlm).
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
 }
 
 fun sha256(file: File): String {
