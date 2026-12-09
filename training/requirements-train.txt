@@ -1,0 +1,14 @@
+# Окружение для шагов 0–7 (обучение на видеокарте RTX 50xx).
+# Версии проверены вместе 9 декабря 2026. torch 2.15.0 с PyPI собран под CUDA 13.2 и поддерживает
+# видеокарты RTX 50xx (архитектура sm_120). Нужен драйвер NVIDIA 595 или новее.
+torch==2.15.0
+transformers==5.27.0
+peft==0.22.0
+bitsandbytes==0.50.2
+accelerate==1.16.0
+datasets==5.2.0
+sentence-transformers==6.3.0
+sacrebleu==2.6.0
+sentencepiece
+protobuf
+huggingface_hub
