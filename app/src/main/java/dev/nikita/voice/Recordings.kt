@@ -1,10 +1,12 @@
 package dev.nikita.voice
 
+import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.net.Uri
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -123,6 +125,66 @@ internal class Recordings(private val folder: File) {
         return writer.finish()
     }
 
+    /**
+     * Imports an external audio file (M4A, OGG/OPUS from WhatsApp, MP3, WAV, AAC, 3GP, FLAC) into app
+     * storage as a standard mono recording so playback, phrase fixing, AI editing and translation all work.
+     */
+    fun importAudio(context: Context, uri: Uri, from: String, to: String, displayName: String?): String {
+        folder.mkdirs()
+        val temp = File(folder, "import-${System.currentTimeMillis()}.tmp")
+        try {
+            var copied = 0L
+            val maxBytes = 150L * 1024L * 1024L
+            val stream = checkNotNull(context.contentResolver.openInputStream(uri)) {
+                "Не удалось открыть выбранный аудиофайл."
+            }
+            stream.use { input ->
+                temp.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        copied += n
+                        require(copied <= maxBytes) { "Аудиофайл слишком большой (больше 150 МБ)." }
+                        out.write(buffer, 0, n)
+                    }
+                }
+            }
+            require(copied > 0L) { "Выбранный файл пуст." }
+            val cleanName = displayName?.substringBeforeLast('.')?.trim()?.take(80)?.ifBlank { null }
+            var writer: Writer? = null
+            var samplesWritten = 0L
+            try {
+                decodeExternal(temp) { samples, count, rate ->
+                    if (writer == null) {
+                        writer = checkNotNull(begin("import", from, to, rate)) {
+                            "Не удалось сохранить импортированную запись."
+                        }
+                    }
+                    writer?.write(samples, count)
+                    samplesWritten += count
+                    true
+                }
+            } catch (e: Exception) {
+                writer?.let { w -> runCatching { w.finish() }; delete(w.id) }
+                Log.w("ShonaVoice", "External audio decode failed", e)
+                throw IllegalStateException(
+                    "Не удалось декодировать аудиофайл. Поддерживаются M4A, OGG/OPUS, MP3, WAV, AAC.",
+                    e
+                )
+            }
+            val finished = writer?.finish {
+                if (!cleanName.isNullOrBlank()) put("name", cleanName)
+            }
+            check(finished != null && samplesWritten > 0L) {
+                "Аудиофайл слишком короткий или не содержит звука."
+            }
+            return finished
+        } finally {
+            temp.delete()
+        }
+    }
+
     @Synchronized
     private fun writeMeta(id: String, meta: JSONObject) {
         val target = File(folder, "$id.json")
@@ -221,12 +283,91 @@ internal class Recordings(private val folder: File) {
         fun decode(file: File, block: (ShortArray, Int, Int) -> Boolean) =
             decodeFrom(file, 0) { samples, count, rate, _ -> block(samples, count, rate) }
 
+        /** Decodes any external audio file to mono PCM16 using MediaExtractor, with PCM16 WAV fallback. */
+        fun decodeExternal(file: File, block: (ShortArray, Int, Int) -> Boolean) {
+            try {
+                decodeWithExtractor(file, 0L) { samples, count, rate, _ -> block(samples, count, rate) }
+                return
+            } catch (first: Exception) {
+                if (!isRiffWave(file)) throw first
+            }
+            decodePcmWav(file, block)
+        }
+
+        private fun isRiffWave(file: File): Boolean = runCatching {
+            RandomAccessFile(file, "r").use { input ->
+                if (input.length() < 44) return false
+                val header = ByteArray(12)
+                input.readFully(header)
+                String(header, 0, 4) == "RIFF" && String(header, 8, 4) == "WAVE"
+            }
+        }.getOrDefault(false)
+
+        private fun decodePcmWav(file: File, block: (ShortArray, Int, Int) -> Boolean) {
+            RandomAccessFile(file, "r").use { input ->
+                val riff = ByteArray(12)
+                input.readFully(riff)
+                require(String(riff, 0, 4) == "RIFF" && String(riff, 8, 4) == "WAVE") { "Неверный заголовок WAV." }
+                var rate = 0
+                var channels = 0
+                var bits = 0
+                var dataSize = 0L
+                val chunkHead = ByteArray(8)
+                while (input.filePointer + 8 <= input.length()) {
+                    input.readFully(chunkHead)
+                    val tag = String(chunkHead, 0, 4)
+                    val size = ByteBuffer.wrap(chunkHead, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+                    if (tag == "fmt " && size >= 16) {
+                        val fmt = ByteArray(16)
+                        input.readFully(fmt)
+                        val bb = ByteBuffer.wrap(fmt).order(ByteOrder.LITTLE_ENDIAN)
+                        val audioFormat = bb.short.toInt() and 0xFFFF
+                        require(audioFormat == 1) { "Поддерживается только несжатый PCM WAV." }
+                        channels = bb.short.toInt() and 0xFFFF
+                        rate = bb.int
+                        bb.int // byteRate
+                        bb.short // blockAlign
+                        bits = bb.short.toInt() and 0xFFFF
+                        if (size > 16) input.seek(input.filePointer + (size - 16))
+                    } else if (tag == "data") {
+                        dataSize = size
+                        break
+                    } else {
+                        input.seek(input.filePointer + size + (size and 1L))
+                    }
+                }
+                require(rate in 8_000..192_000 && channels in 1..8 && bits == 16 && dataSize > 0) {
+                    "Неподдерживаемый формат WAV."
+                }
+                val frameBytes = channels * 2
+                val raw = ByteArray((64 * 1024 / frameBytes) * frameBytes)
+                var mono = ShortArray(raw.size / frameBytes)
+                var remaining = dataSize
+                while (remaining > 0) {
+                    val want = minOf(raw.size.toLong(), remaining).toInt()
+                    val n = input.read(raw, 0, want)
+                    if (n <= 0) break
+                    val usable = (n / frameBytes) * frameBytes
+                    val frames = usable / frameBytes
+                    if (mono.size < frames) mono = ShortArray(frames)
+                    val shorts = ByteBuffer.wrap(raw, 0, usable).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                    for (i in 0 until frames) {
+                        var sum = 0
+                        for (c in 0 until channels) sum += shorts.get(i * channels + c)
+                        mono[i] = (sum / channels).toShort()
+                    }
+                    remaining -= n
+                    if (frames > 0 && !block(mono, frames, rate)) break
+                }
+            }
+        }
+
         /**
          * Like [decode], starting at about [fromMs] instead of reading everything before it. [block] also
          * gets the time of its first sample in microseconds.
          */
         fun decodeFrom(file: File, fromMs: Long, block: (ShortArray, Int, Int, Long) -> Boolean) {
-            if (file.extension == "wav") {
+            if (file.extension.lowercase() == "wav") {
                 RandomAccessFile(file, "r").use { input ->
                     val header = ByteArray(44)
                     input.readFully(header)
@@ -245,6 +386,10 @@ internal class Recordings(private val folder: File) {
                 }
                 return
             }
+            decodeWithExtractor(file, fromMs, block)
+        }
+
+        private fun decodeWithExtractor(file: File, fromMs: Long, block: (ShortArray, Int, Int, Long) -> Boolean) {
             val extractor = MediaExtractor()
             var codec: MediaCodec? = null
             try {

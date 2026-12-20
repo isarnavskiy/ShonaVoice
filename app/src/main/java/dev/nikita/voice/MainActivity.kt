@@ -76,6 +76,8 @@ internal class DeviceBridge(private val activity: MainActivity) {
     @JavascriptInterface fun recordingDownload(id: String, text: String): String = activity.downloadRecording(id, text)
     @JavascriptInterface fun recordingDelete(id: String) { activity.recordings.delete(id) }
     @JavascriptInterface fun recordingDeleteAll() { activity.recordings.deleteAll() }
+    @JavascriptInterface fun importAudio(from: String, to: String) =
+        activity.runOnUiThread { activity.pickAudioFile(from, to) }
     @JavascriptInterface fun setLiveDrafts(enabled: Boolean) { MainActivity.liveDrafts = enabled }
     @JavascriptInterface fun retranslate(id: Int, recording: String) = activity.runOnUiThread { activity.retranslate(id, recording, "") }
     @JavascriptInterface fun retranslateFrom(id: Int, recording: String, from: String) =
@@ -102,6 +104,7 @@ class MainActivity : Activity() {
         // A previous Activity's running native inference must finish before a new one loads weights.
         private val worker = Executors.newSingleThreadExecutor()
         private const val MIC_PERMISSION = 16
+        private const val PICK_AUDIO = 17
         /** Slower and faster hearings of a phrase, as stretch factors with their names. */
         private val SPEEDS = listOf(1.12 to "медленнее", 0.9 to "быстрее", 1.25 to "ещё медленнее")
         /** How many of the first live phrases are checked for the spoken language. */
@@ -144,6 +147,10 @@ class MainActivity : Activity() {
     private val recorder = VoiceRecorder()
     private var active: Operation? = null
     private var foreground = false
+    private var pageReady = false
+    private var pendingSharedUri: android.net.Uri? = null
+    private var pendingImportFrom = "sn"
+    private var pendingImportTo = "ru"
     private var permissionOp: Operation? = null
     private var nextPreparation: Triple<String, String, String>? = null
     internal val journal by lazy { TranslationJournal(File(filesDir, "journal.jsonl")) }
@@ -169,10 +176,82 @@ class MainActivity : Activity() {
         ModelCache.budgetBytes = ModelCache.budgetFor(ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }.totalMem)
         ModelCache.memoryLow = { ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }.lowMemory }
         AiEditor.totalRam = ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }.totalMem
-        screen = ConversationScreen(this, DeviceBridge(this))
+        screen = ConversationScreen(this, DeviceBridge(this)) {
+            pageReady = true
+            val pending = pendingSharedUri
+            if (pending != null) {
+                pendingSharedUri = null
+                importAudioUri(pending, "sn", "ru")
+            }
+        }
         setContentView(screen)
         downloads?.listen(downloadListener)
         fetchLanguagePack()
+        captureSharedAudio(intent)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureSharedAudio(intent)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun captureSharedAudio(incoming: android.content.Intent?) {
+        val uri = incoming?.getParcelableExtra<android.net.Uri>("import_audio_uri") ?: return
+        incoming.removeExtra("import_audio_uri")
+        if (pageReady) importAudioUri(uri, "sn", "ru") else pendingSharedUri = uri
+    }
+
+    internal fun pickAudioFile(from: String, to: String) {
+        pendingImportFrom = if (from == "ru") "ru" else "sn"
+        pendingImportTo = if (from == "ru") "sn" else "ru"
+        val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+            putExtra(android.content.Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "application/ogg"))
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, PICK_AUDIO)
+        } catch (e: Exception) {
+            screen.send(0, "recordings-message", "Не удалось открыть выбор файла.")
+        }
+    }
+
+    @Deprecated("Uses Activity.onActivityResult to stay free of AndroidX dependencies.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_AUDIO && resultCode == RESULT_OK) {
+            data?.data?.let { importAudioUri(it, pendingImportFrom, pendingImportTo) }
+        }
+    }
+
+    private fun queryDisplayName(uri: android.net.Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+
+    private fun importAudioUri(uri: android.net.Uri, from: String, to: String) {
+        val name = queryDisplayName(uri)
+        screen.send(0, "recordings-message", "Загружаю аудиофайл…")
+        worker.execute {
+            try {
+                val id = recordings.importAudio(applicationContext, uri, from, to, name)
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        screen.send(0, "recordings-changed", id)
+                        screen.send(0, "recording-imported", id)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("ShonaVoice", "Audio import failed", e)
+                val msg = e.localizedMessage?.take(200) ?: "Не удалось загрузить аудиофайл."
+                runOnUiThread { if (!isDestroyed) screen.send(0, "recordings-message", msg) }
+            }
+        }
     }
 
     /**

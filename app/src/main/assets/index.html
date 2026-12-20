@@ -317,7 +317,8 @@ main { flex: 1; padding: 0 9px 87px; padding: 0 9px calc(87px + env(safe-area-in
 #translator:not(.mode-talk) #liveBar, #translator:not(.mode-talk) #livePanel { display: none !important; }
 #translator.mode-talk .languagebar { border-bottom: 0; }
 #translator.mode-talk .live-toggle:not([aria-pressed="true"]) { background: var(--accent); color: var(--accent-text); border-color: var(--accent); min-height: 60px; border-radius: 30px; }
-#translator.live-active .mode-switch { display: none; }
+#translator.live-active .mode-switch, #translator.live-active #importAudioLive { display: none; }
+.import-btn { width: 100%; justify-content: center; margin-top: 8px; }
 .jump {
   position: fixed; z-index: 4; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom));
   min-height: 40px; padding: 0 16px; border-radius: 20px; background: var(--accent); color: var(--accent-text);
@@ -633,6 +634,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
       <div class="live-bar" id="liveBar">
         <button type="button" class="live-toggle" id="live" aria-pressed="false"><i data-i="live"></i><span id="liveLabel">Начать перевод разговора</span></button>
         <small id="liveHint" class="hint">Микрофон остаётся включённым, пока вы не нажмёте «Стоп». Каждая фраза переводится на паузе, разговор и его запись сохраняются в журнале.</small>
+        <button type="button" class="variants-btn import-btn" id="importAudioLive" hidden>Перевести аудиофайл (.m4a, .ogg, .mp3)</button>
         <div class="live-head" id="liveHead" hidden>
           <div class="live-stages">
             <span class="stage" id="stageHear">Запись</span>
@@ -678,6 +680,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
           <button type="button" role="tab" id="tabRecordings" aria-selected="true" aria-controls="recordingList">Записи<span id="recordingsCount"></span></button>
           <button type="button" role="tab" id="tabPhrases" aria-selected="false" aria-controls="journalList">Все фразы</button>
         </div>
+        <button type="button" class="variants-btn import-btn" id="importAudioJournal" hidden>Загрузить аудиофайл (.m4a, .ogg, .mp3)</button>
         <label class="search"><i data-i="search"></i><input id="journalFilter" type="search" placeholder="Найти слово или фразу" aria-label="Найти в журнале"></label>
         <p id="journalStatus" class="message" role="status" hidden></p>
         <div class="rec-list" id="recordingList"></div>
@@ -1722,7 +1725,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
   function recordingEntries(id, entries) {
     return (entries || journalEntries()).filter(e => e.recording === id).sort((a, b) => (a.offsetMs || 0) - (b.offsetMs || 0) || a.at - b.at);
   }
-  const recordingKind = r => r && r.mode === 'live' ? 'Разговор' : 'Голосовая фраза';
+  const recordingKind = r => r && r.mode === 'import' ? r.name || 'Аудиофайл' : r && r.mode === 'live' ? 'Разговор' : 'Голосовая фраза';
   function relativeDay(d) {
     const today = new Date();
     const start = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
@@ -1964,6 +1967,27 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
   window.addEventListener('nikita-recordings', () => {
     if (!$('journal').hidden) renderJournal();
     showSavedTalk();
+  });
+  const canImportAudio = !!(recordingsApi && typeof recordingsApi.importFile === 'function');
+  $('importAudioLive').hidden = !canImportAudio;
+  $('importAudioJournal').hidden = !canImportAudio;
+  const startAudioImport = () => {
+    if (!canImportAudio) return;
+    if (liveJob) {
+      message('Сначала остановите перевод разговора.');
+      return;
+    }
+    recordingsApi.importFile($('srcLang').value || 'sn', $('dstLang').value || 'ru');
+  };
+  $('importAudioLive').onclick = startAudioImport;
+  $('importAudioJournal').onclick = startAudioImport;
+  window.addEventListener('nikita-recording-imported', ({ detail }) => {
+    if (!detail) return;
+    refreshRecordingIndex();
+    journalTab = 'recordings';
+    if ($('journal').hidden) changeView('journal');
+    openRecordingView(detail);
+    retranslateRecording(detail, '');
   });
   $('journalFilter').oninput = renderJournal;
 

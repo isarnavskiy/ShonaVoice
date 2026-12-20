@@ -84,7 +84,9 @@ internal object CtcDecoder {
                     if (base == impossible) continue
                     val extended = prefix + symbol
                     var score = base + frame[index]
-                    if (prior != null) score += weight * prior.score(("    " + extended).takeLast(5))
+                    if (prior != null && !(symbol.length == 1 && symbol[0].isDigit())) {
+                        score += weight * prior.score(("    " + extended).takeLast(5))
+                    }
                     val destination = next.getOrPut(extended) { Ending(impossible, impossible) }
                     destination.character = logAdd(destination.character, score)
                 }
@@ -94,6 +96,6 @@ internal object CtcDecoder {
         return beams.keys.map { it.trim().replace(Regex(" +"), " ") }.distinct()
     }
 
-    private const val RUSSIAN = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя-'’"
-    private const val SHONA = "abcdefghijklmnopqrstuvwxyz-'’"
+    private const val RUSSIAN = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя0123456789-'’"
+    private const val SHONA = "abcdefghijklmnopqrstuvwxyz0123456789-'’"
 }

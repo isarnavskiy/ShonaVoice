@@ -82,8 +82,8 @@ class MmsAsr(private val modelRoot: File) {
         val scores: FloatArray
         val env = OrtEnvironment.getEnvironment()
         ModelCache.use(graph(lang), bytes(lang), ::configure) { session ->
-            // Leading and trailing silence costs as much compute as speech and can add stray letters.
-            val audio16k = SpeechTrim.trim(recording())
+            // Strip low-frequency engine/wind rumble (<100 Hz) before trimming silence and running MMS.
+            val audio16k = SpeechTrim.trim(SpeechTrim.highPass100Hz(recording()))
             if (audio16k.size < RECEPTIVE_FIELD || audio16k.all { it == 0f }) return null
             frameCount = 1 + (audio16k.size - RECEPTIVE_FIELD) / STRIDE
             scores = FloatArray(frameCount * tokenCount)

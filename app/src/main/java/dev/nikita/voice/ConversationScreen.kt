@@ -12,8 +12,13 @@ import org.json.JSONObject
  * so saved phrases and preferences survive package upgrades and the brand change.
  */
 @SuppressLint("SetJavaScriptEnabled")
-internal class ConversationScreen(context: Context, bridge: DeviceBridge) : WebView(context) {
+internal class ConversationScreen(
+    context: Context,
+    bridge: DeviceBridge,
+    onReady: () -> Unit = {},
+) : WebView(context) {
     private companion object { const val AUDIO_PART_SIZE = 128 * 1024 }
+    private var notifiedReady = false
 
     init {
         setBackgroundColor(context.getColor(R.color.voice_paper))
@@ -31,6 +36,12 @@ internal class ConversationScreen(context: Context, bridge: DeviceBridge) : WebV
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
             @Deprecated("For older Android System WebView")
             override fun shouldOverrideUrlLoading(view: WebView, url: String) = true
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (!notifiedReady) {
+                    notifiedReady = true
+                    onReady()
+                }
+            }
         }
         addJavascriptInterface(bridge, "NikitaPlatform")
         val page = context.assets.open("index.html").bufferedReader().use { it.readText() }

@@ -1,10 +1,12 @@
 package dev.nikita.voice;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -35,6 +37,7 @@ public final class BootstrapActivity extends Activity {
     private TextView heading, detail;
     private Button retry, skip;
     private boolean launched;
+    private Uri sharedAudioUri;
     /** The user chose to open the app before the downloads finished. */
     private static volatile boolean skipped;
     /** The built-in models are in place; only downloads can be missing. */
@@ -97,9 +100,25 @@ public final class BootstrapActivity extends Activity {
 
     private int dp(int value) { return (int) (getResources().getDisplayMetrics().density * value + 0.5f); }
 
+    @SuppressWarnings("deprecation")
+    private static Uri extractSharedAudio(Intent incoming) {
+        if (incoming == null) return null;
+        String action = incoming.getAction();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Uri stream = incoming.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (stream != null) return stream;
+            ClipData clip = incoming.getClipData();
+            if (clip != null && clip.getItemCount() > 0) return clip.getItemAt(0).getUri();
+        } else if (Intent.ACTION_VIEW.equals(action)) {
+            return incoming.getData();
+        }
+        return null;
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (!isTaskRoot() && Intent.ACTION_MAIN.equals(getIntent().getAction()) &&
+        sharedAudioUri = extractSharedAudio(getIntent());
+        if (sharedAudioUri == null && !isTaskRoot() && Intent.ACTION_MAIN.equals(getIntent().getAction()) &&
                 getIntent().hasCategory(Intent.CATEGORY_LAUNCHER)) {
             finish();
             return;
@@ -156,6 +175,11 @@ public final class BootstrapActivity extends Activity {
             if (state == Phase.READY) {
                 launched = true;
                 Intent intent = new Intent().setClassName(BootstrapActivity.this, "dev.nikita.voice.MainActivity");
+                if (sharedAudioUri != null) {
+                    intent.putExtra("import_audio_uri", sharedAudioUri);
+                    intent.setClipData(ClipData.newRawUri("audio", sharedAudioUri));
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                }
                 startActivity(intent);
                 finish();
                 return;

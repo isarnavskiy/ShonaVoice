@@ -352,6 +352,9 @@ if (!Promise.prototype.finally) {
       },
       removeAll() {
         if (typeof native.recordingDeleteAll === 'function') native.recordingDeleteAll();
+      },
+      importFile(from, to) {
+        if (typeof native.importAudio === 'function') native.importAudio(from || 'sn', to || 'ru');
       }
     }),
     // Translate a saved talk again from its audio; onEvent gets 're-progress' and 're-phrase'.
@@ -394,7 +397,8 @@ if (!Promise.prototype.finally) {
       const global = {
         playback: 'nikita-playback',
         'recordings-changed': 'nikita-recordings',
-        'recordings-message': 'nikita-recordings-message'
+        'recordings-message': 'nikita-recordings-message',
+        'recording-imported': 'nikita-recording-imported'
       }[event.type];
       if (global && !event.id) {
         let detail = event.value;

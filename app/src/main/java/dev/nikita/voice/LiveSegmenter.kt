@@ -1,6 +1,9 @@
 package dev.nikita.voice
 
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.log10
+import kotlin.math.sin
 
 /**
  * Splits a continuous microphone stream into chunks for hands-free translation of long talks.
@@ -85,7 +88,7 @@ internal class LiveSegmenter(
         floor = when {
             floor.isNaN() -> db
             db < floor -> db
-            else -> floor + 0.05 // Rises 2.5 dB per second, so speech never becomes the floor.
+            else -> floor + if (inSegment) 0.02 else 0.05 // Rises slowly during speech so car noise does not cut off quiet phrases.
         }
         // Hysteresis: a chunk starts on clearly louder sound and keeps going while the sound stays
         // somewhat above the floor, so a distant or quiet speaker is not cut into pieces or lost.
@@ -195,14 +198,36 @@ internal class LiveSegmenter(
         }
     }
 
+    // 2nd-order Butterworth high-pass biquad at 75 Hz for speech-level measurement only (cuts car rumble, keeps voice).
+    private val hpB0: Double
+    private val hpB1: Double
+    private val hpB2: Double
+    private val hpA1: Double
+    private val hpA2: Double
+
+    init {
+        val w0 = 2.0 * PI * 75.0 / rate
+        val cosW0 = cos(w0)
+        val alpha = sin(w0) / (2.0 * 0.7071067811865476)
+        val a0 = 1.0 + alpha
+        hpB0 = ((1.0 + cosW0) / 2.0) / a0
+        hpB1 = (-(1.0 + cosW0)) / a0
+        hpB2 = ((1.0 + cosW0) / 2.0) / a0
+        hpA1 = (-2.0 * cosW0) / a0
+        hpA2 = (1.0 - alpha) / a0
+    }
+
     private fun level(chunk: ShortArray, offset: Int): Double {
         var mean = 0.0
         for (i in offset until offset + frame) mean += chunk[i]
         mean /= frame
         var sum = 0.0
+        var x1 = 0.0; var x2 = 0.0; var y1 = 0.0; var y2 = 0.0
         for (i in offset until offset + frame) {
-            val v = (chunk[i] - mean) / 32768.0
-            sum += v * v
+            val x0 = (chunk[i] - mean) / 32768.0
+            val y0 = hpB0 * x0 + hpB1 * x1 + hpB2 * x2 - hpA1 * y1 - hpA2 * y2
+            sum += y0 * y0
+            x2 = x1; x1 = x0; y2 = y1; y1 = y0
         }
         return 10 * log10(sum / frame + 1e-12)
     }

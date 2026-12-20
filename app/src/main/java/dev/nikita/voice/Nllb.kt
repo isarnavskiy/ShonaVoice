@@ -80,8 +80,8 @@ class Nllb(private val directory: File) {
         }
         if (jobs.keys.none { word -> word.any { it.isLetter() } }) return listOf(text.trim())
         val config = JSONObject(File(directory, "config.json").readText())
-        // The paired FLEURS check favored beam search into Shona and greedy decoding into Russian.
-        val preferBeam = (dst == "sna" && beam) || allBeams
+        // Use beam search in both directions unless fast mode is enabled.
+        val preferBeam = beam || allBeams
         // The decoder serves greedy and beam decoding alike: its output layer runs in INT8 and it
         // returns the next token and the top-4 beam continuations (tools/variants/build_nllb_large.py).
         val decoderFile = File(directory, "decoder.onnx")
@@ -304,7 +304,7 @@ class Nllb(private val directory: File) {
                 if (!hasScores) {
                     val token = result.tensor("next_token").longBuffer.get(0)
                     val path = active.single()
-                    if (token == EOS) return listOf(path.tokens)
+                    if (token == EOS || repeatsNgram(path.tokens, token)) return listOf(path.tokens)
                     active = listOf(Hypothesis(path.tokens + token, 0.0))
                     continue@decode
                 }
@@ -317,7 +317,8 @@ class Nllb(private val directory: File) {
                         val index = parent * topK + i
                         val token = tokens.get(index)
                         if (token == EOS || token in 4L..pieceCount) {
-                            candidates.add(Candidate(parent, token, path.score + scores.get(index)))
+                            val penalty = if (token != EOS && repeatsNgram(path.tokens, token)) -1e6 else 0.0
+                            candidates.add(Candidate(parent, token, path.score + scores.get(index) + penalty))
                         }
                     }
                 }
@@ -382,6 +383,22 @@ class Nllb(private val directory: File) {
                 }
             }
         }
+    }
+
+    /** Prevents neural repetition loops (4-gram repeats or 3 identical tokens in a row) on noisy ASR input. */
+    private fun repeatsNgram(tokens: List<Long>, next: Long, n: Int = 4): Boolean {
+        val size = tokens.size
+        if (size >= 3 && tokens[size - 1] == next && tokens[size - 2] == next && tokens[size - 3] == next) return true
+        if (size < n) return false
+        val limit = size - n + 1
+        outer@ for (i in 0 until limit) {
+            if (tokens[i + n - 1] != next) continue
+            for (k in 0 until n - 1) {
+                if (tokens[i + k] != tokens[size - (n - 1) + k]) continue@outer
+            }
+            return true
+        }
+        return false
     }
 
     private fun checkRunning() {
