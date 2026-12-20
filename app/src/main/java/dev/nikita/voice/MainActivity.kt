@@ -55,7 +55,7 @@ internal class DeviceBridge(private val activity: MainActivity) {
     @JavascriptInterface fun setFastTranslation(enabled: Boolean) { MainActivity.fastTranslation = enabled }
     @JavascriptInterface fun prepare(from: String, to: String, voiceId: String) =
         activity.runOnUiThread { activity.prepare(from, to, voiceId) }
-    // Route and voice choices, model downloads and comparing the two routes.
+    // Voice choices and model downloads.
     @JavascriptInterface fun setVariants(json: String) = runCatching { Variants.update(JSONObject(json)) }.isSuccess
     @JavascriptInterface fun variants(): String = activity.variantsJson()
     @JavascriptInterface fun downloadAction(action: String, packId: String) =
@@ -63,9 +63,6 @@ internal class DeviceBridge(private val activity: MainActivity) {
     @JavascriptInterface fun translateVariants(id: Int, text: String, from: String, to: String) =
         activity.runOnUiThread { activity.translateVariants(id, text, from, to) }
     @JavascriptInterface fun journalChoose(json: String) = runCatching { activity.journal.choose(JSONObject(json)) }.isSuccess
-    @JavascriptInterface fun compareModels(id: Int, json: String) = activity.runOnUiThread { activity.compareModels(id, json) }
-    @JavascriptInterface fun compare(id: Int, text: String, from: String, to: String) =
-        activity.runOnUiThread { activity.compare(id, text, from, to) }
     // Saved recordings: list, play (whole or one phrase), share, download and delete.
     @JavascriptInterface fun journalAddEntry(json: String) = runCatching { activity.journal.addJson(json) }.isSuccess
     @JavascriptInterface fun recordingsList(): String = activity.recordingsJson()
@@ -90,10 +87,6 @@ internal class DeviceBridge(private val activity: MainActivity) {
         activity.runOnUiThread { activity.rehear(id, recording, fromMs.toLong(), toMs.toLong(), from, to) }
     /** The user kept another reading or translation of a recorded phrase. */
     @JavascriptInterface fun journalReplacePhrase(json: String) = runCatching { activity.journal.replacePhrase(JSONObject(json)) }.isSuccess
-    // The optional on-device AI editor (Gemma 4 E2B): improve a translation, pick the best variant, edit a whole talk.
-    @JavascriptInterface fun aiImprove(id: Int, json: String) = activity.runOnUiThread { activity.aiImprove(id, json) }
-    @JavascriptInterface fun aiPick(id: Int, json: String) = activity.runOnUiThread { activity.aiPick(id, json) }
-    @JavascriptInterface fun aiRecording(id: Int, recording: String) = activity.runOnUiThread { activity.aiRecording(id, recording) }
     /** Recognize a saved voice phrase again in the other language, after a wrong direction. */
     @JavascriptInterface fun retranscribe(id: Int, recording: String, lang: String) =
         activity.runOnUiThread { activity.retranscribe(id, recording, lang) }
@@ -109,10 +102,6 @@ class MainActivity : Activity() {
         private val SPEEDS = listOf(1.12 to "медленнее", 0.9 to "быстрее", 1.25 to "ещё медленнее")
         /** How many of the first live phrases are checked for the spoken language. */
         private const val LANGUAGE_CHECKS = 4
-        /** Phrases of one recording compared across translators; a long talk is cut to its first ones. */
-        private const val MAX_COMPARED_PHRASES = 60
-        /** Written while a model loads; see [ModelCache.loadingMarker]. */
-        private const val LOADING_MARKER = "model-loading"
         // User requests waiting for the worker. Background preparation yields to them between models.
         private val waiting = AtomicInteger()
         private var preparing = false // Read and written on the UI thread.
@@ -164,9 +153,6 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Before anything loads a model: if the last run died inside ONNX Runtime, turn that translator off.
-        recordCrashedLoad()
-        ModelCache.loadingMarker = File(filesDir, LOADING_MARKER)
         // Android 8.0 exposes dark navigation icons through View; the theme attribute arrived in 8.1.
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.O) {
             @Suppress("DEPRECATION")
@@ -175,7 +161,6 @@ class MainActivity : Activity() {
         val memory = getSystemService(ActivityManager::class.java)
         ModelCache.budgetBytes = ModelCache.budgetFor(ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }.totalMem)
         ModelCache.memoryLow = { ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }.lowMemory }
-        AiEditor.totalRam = ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }.totalMem
         screen = ConversationScreen(this, DeviceBridge(this)) {
             pageReady = true
             val pending = pendingSharedUri
@@ -296,7 +281,7 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             ModelCache.clear()
-            worker.execute { SherpaModels.clear(); AiEditor.release() }
+            worker.execute { SherpaModels.clear() }
         }
     }
 
@@ -352,7 +337,6 @@ class MainActivity : Activity() {
         if (op.capturing) recorder.cancel()
         op.live?.cancel()
         if (message != null) {
-            AiEditor.cancel()
             op.cancelled = true
             op.finishedRecording.cancel(false)
             op.future?.cancel(true)
@@ -474,48 +458,9 @@ class MainActivity : Activity() {
         return store.directory(id)
     }
 
-    /**
-     * The translator chosen in settings if it is downloaded; otherwise the standard 1.3B INT8 or any other
-     * downloaded NLLB, so a deleted or unfinished model never leaves the app without translation.
-     */
-    private fun translatorId(): String {
-        val store = downloads ?: return Variants.DEFAULT_TRANSLATOR
-        val wanted = Variants.translator
-        if (store.pack(wanted)?.kind == Variants.TRANSLATOR_KIND && store.isReady(wanted) && !isBroken(wanted)) return wanted
-        if (store.isReady(Variants.DEFAULT_TRANSLATOR)) return Variants.DEFAULT_TRANSLATOR
-        return store.ready(Variants.TRANSLATOR_KIND).firstOrNull { !isBroken(it.id) }?.id ?: Variants.DEFAULT_TRANSLATOR
-    }
+    private fun translatorId(): String = Variants.DEFAULT_TRANSLATOR
 
-    // ---- Translators that closed the app while loading ----
-    private val brokenModels by lazy { getSharedPreferences("broken-models", MODE_PRIVATE) }
-
-    /** The files of [pack] as the catalog describes them: a new build of the model clears the mark. */
-    private fun signature(pack: ModelDownloads.Pack) = pack.files.joinToString(",") { it.sha256 }
-
-    private fun isBroken(id: String): Boolean {
-        val pack = downloads?.pack(id) ?: return false
-        return pack.optional && brokenModels.getString(id, null) == signature(pack)
-    }
-
-    /**
-     * The previous process died while ONNX Runtime was loading a model (the marker survived it). If that
-     * model belongs to an optional translator, mark the translator so it is never loaded on its own again;
-     * the app then uses the standard 1.3B INT8. The settings show why and offer to try once more.
-     */
-    private fun recordCrashedLoad() {
-        val marker = File(filesDir, LOADING_MARKER)
-        if (!marker.isFile) return
-        val path = runCatching { marker.readText().trim() }.getOrDefault("")
-        marker.delete()
-        val store = downloads ?: return
-        val pack = store.packs().firstOrNull {
-            it.kind == Variants.TRANSLATOR_KIND && it.optional && path.startsWith(store.directory(it.id).canonicalPath + File.separator)
-        } ?: return
-        Log.w("ShonaVoice", "Translator ${pack.id} closed the app while loading $path; it is turned off")
-        brokenModels.edit().putString(pack.id, signature(pack)).apply()
-    }
-
-    private fun translatorLabel(id: String = translatorId()): String = downloads?.pack(id)?.title ?: "NLLB"
+    private fun translatorLabel(id: String = translatorId()): String = downloads?.pack(id)?.title ?: "NLLB 1.3B · INT8 (v4)"
 
     private fun translator() = Nllb(pack(translatorId()))
 
@@ -550,165 +495,26 @@ class MainActivity : Activity() {
             if (pack.kind != Variants.RUSSIAN_VOICE_KIND) continue
             voices.put(JSONObject().put("id", pack.id).put("name", pack.title).put("ready", store.isReady(pack.id)))
         }
-        // One status for both lists: it checks every file of the catalog.
         val status = store?.statusJson() ?: JSONObject().put("packs", JSONArray())
         return JSONObject().put("defaultRuVoice", Variants.DEFAULT_RUSSIAN_VOICE)
             .put("translator", translatorLabel()).put("translatorId", translatorId())
-            .put("translators", translatorsJson(status))
             .put("downloads", status)
             .put("ruVoices", voices).toString()
-    }
-
-    /** Every NLLB pack of the catalog, smallest first, with its download state. */
-    private fun translatorsJson(status: JSONObject): JSONArray {
-        val list = JSONArray()
-        val packs = status.getJSONArray("packs")
-        for (i in 0 until packs.length()) {
-            val pack = JSONObject(packs.getJSONObject(i).toString())
-            if (pack.getString("kind") != Variants.TRANSLATOR_KIND) continue
-            if (isBroken(pack.getString("id"))) pack.put("broken", true)
-            list.put(pack)
-        }
-        return JSONArray((0 until list.length()).map { list.getJSONObject(it) }.sortedBy { it.getLong("bytes") })
     }
 
     internal fun downloadAction(action: String, packId: String) {
         val store = downloads ?: return
         when (action) {
             "download-all" -> store.downloadAll()
-            // One button for everything: the standard set, every translator and the AI editor.
-            "download-everything" -> store.downloadEverything()
             "download" -> store.download(packId)
-            // «Попробовать снова» for a translator that closed the app while loading.
-            "unbreak" -> brokenModels.edit().remove(packId).apply()
             "cancel" -> store.cancel(packId)
-            "delete" -> {
-                // The AI editor's weights may be open; close them before the file goes.
-                when {
-                    packId == Variants.AI_EDITOR -> worker.execute { AiEditor.release(); store.delete(packId) }
-                    // The standard translator stays: the first-launch screen would ask for it again.
-                    packId == Variants.DEFAULT_TRANSLATOR -> Unit
-                    store.pack(packId)?.kind == Variants.TRANSLATOR_KIND -> worker.execute {
-                        val folder = store.directory(packId).canonicalPath + File.separator
-                        ModelCache.evict { it.startsWith(folder) }
-                        store.delete(packId)
-                    }
-                    else -> store.delete(packId)
-                }
-            }
-        }
-    }
-
-    /** Translate one text directly and via English, reporting each result as it is ready. */
-    internal fun compare(id: Int, text: String, from: String, to: String) {
-        val op = newOperation(id) ?: return
-        work(op, "compare") {
-            require(text.codePointCount(0, text.length) <= 2000 && text.isNotBlank()) { "Введите от 1 до 2000 символов." }
-            val src = language(from)
-            val dst = language(to)
-            models()
-            val results = JSONArray()
-            val translator = translator()
-            run {
-                for (via in listOf(false, true)) {
-                    if (op.cancelled) throw InterruptedException()
-                    ModelCache.takeLoadMillis()
-                    val started = SystemClock.elapsedRealtime()
-                    val item = JSONObject().put("modelId", translatorId()).put("model", translatorLabel())
-                        .put("viaEnglish", via).put("route", Variants.routeLabel(src, dst, via))
-                    try {
-                        item.put("text", translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via))
-                    } catch (e: InterruptedException) {
-                        throw e
-                    } catch (e: Exception) {
-                        item.put("error", e.localizedMessage?.lineSequence()?.firstOrNull()?.take(200) ?: "Ошибка перевода.")
-                    } catch (e: OutOfMemoryError) {
-                        ModelCache.clear()
-                        item.put("error", "Недостаточно памяти для этой модели.")
-                    }
-                    item.put("ms", SystemClock.elapsedRealtime() - started).put("loadMs", ModelCache.takeLoadMillis())
-                    results.put(item)
-                    runOnUiThread { if (active === op) screen.send(op.id, "variant-result", item.toString()) }
-                }
-            }
-            results.toString()
+            "delete" -> if (packId != Variants.DEFAULT_TRANSLATOR) store.delete(packId)
         }
     }
 
     /**
-     * The same phrases through every downloaded translator: {from, to, phrases: [text], models?: [id]}.
-     * Models run from the smallest to the largest. Before each one the previous translator is released, so
-     * two large models never sit in memory together and every model's reading of its weights is measured
-     * apart from the translation itself. Progress arrives as "model-step" {index, count, title, done, total},
-     * each finished model as "model-result" {id, title, bytes, loadMs, ms, phraseMs, translations, error?}.
-     */
-    internal fun compareModels(id: Int, json: String) {
-        val op = newOperation(id) ?: return
-        work(op, "compare-models") {
-            val request = JSONObject(json)
-            val src = language(request.getString("from"))
-            val dst = language(request.getString("to"))
-            val phrases = strings(request.optJSONArray("phrases")).take(MAX_COMPARED_PHRASES)
-            require(phrases.isNotEmpty()) { "В записи нет распознанных фраз." }
-            models()
-            val store = checkNotNull(downloads) { "Хранилище моделей недоступно." }
-            val wanted = strings(request.optJSONArray("models")).toSet()
-            val chosen = store.ready(Variants.TRANSLATOR_KIND)
-                .filter { (wanted.isEmpty() || it.id in wanted) && !isBroken(it.id) }.sortedBy { it.bytes }
-            require(chosen.isNotEmpty()) { "Нет скачанных моделей перевода. Скачайте их в настройках." }
-            val via = Variants.viaEnglish(src, dst)
-            val directories = store.ready(Variants.TRANSLATOR_KIND).map { store.directory(it.id).canonicalPath + File.separator }
-            // The AI editor holds 2.4 GB outside the cache; free it so every translator gets the same memory.
-            AiEditor.release()
-            val results = JSONArray()
-            for ((index, pack) in chosen.withIndex()) {
-                if (op.cancelled) throw InterruptedException()
-                fun step(done: Int) {
-                    val info = JSONObject().put("index", index).put("count", chosen.size).put("title", pack.title)
-                        .put("done", done).put("total", phrases.size).toString()
-                    runOnUiThread { if (active === op) screen.send(op.id, "model-step", info) }
-                }
-                step(0)
-                ModelCache.evict { key -> directories.any { key.startsWith(it) } }
-                ModelCache.takeLoadMillis()
-                val item = JSONObject().put("id", pack.id).put("title", pack.title).put("bytes", pack.bytes)
-                val translations = JSONArray()
-                val phraseMs = JSONArray()
-                val started = SystemClock.elapsedRealtime()
-                try {
-                    val translator = Nllb(store.directory(pack.id))
-                    for ((done, phrase) in phrases.withIndex()) {
-                        if (op.cancelled) throw InterruptedException()
-                        val from = SystemClock.elapsedRealtime()
-                        val loadBefore = ModelCache.peekLoadMillis()
-                        translations.put(translator.translate(phrase, src, dst, beam = !fastTranslation, viaEnglish = via))
-                        phraseMs.put(SystemClock.elapsedRealtime() - from - (ModelCache.peekLoadMillis() - loadBefore))
-                        step(done + 1)
-                    }
-                } catch (e: InterruptedException) {
-                    throw e
-                } catch (e: Exception) {
-                    item.put("error", e.localizedMessage?.lineSequence()?.firstOrNull()?.take(200) ?: "Ошибка перевода.")
-                } catch (e: OutOfMemoryError) {
-                    ModelCache.clear()
-                    item.put("error", "Недостаточно оперативной памяти для этой модели.")
-                }
-                val load = ModelCache.takeLoadMillis()
-                item.put("loadMs", load).put("ms", SystemClock.elapsedRealtime() - started - load)
-                    .put("phraseMs", phraseMs).put("translations", translations)
-                results.put(item)
-                runOnUiThread { if (active === op) screen.send(op.id, "model-result", item.toString()) }
-            }
-            // The chosen translator loads again with the next request; free the last compared one now.
-            ModelCache.evict { key -> directories.any { key.startsWith(it) } }
-            JSONObject().put("route", Variants.routeLabel(src, dst, via)).put("fast", fastTranslation)
-                .put("models", results).toString()
-        }
-    }
-
-    /**
-     * Several different translations of one text, each reported as soon as it is ready: beam alternatives of
-     * the usual route, then of the other route (direct or via English), then of the text written as a sentence.
+     * Several different direct translations of one text, each reported as soon as it is ready:
+     * beam alternatives of the text, then of the text written as a sentence.
      */
     internal fun translateVariants(id: Int, text: String, from: String, to: String) {
         val op = newOperation(id) ?: return
@@ -718,27 +524,23 @@ class MainActivity : Activity() {
             val dst = language(to)
             models()
             val translator = translator()
-            val preferred = Variants.viaEnglish(src, dst)
             val seen = mutableSetOf<String>()
             val found = JSONArray()
-            fun report(variants: List<String>, via: Boolean, note: String) {
+            fun report(variants: List<String>, note: String) {
                 for (variant in variants) {
                     // Variants that differ only in punctuation or case are the same for the reader.
                     val key = variant.lowercase(java.util.Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
                     if (key.isEmpty() || !seen.add(key)) continue
-                    val item = JSONObject().put("text", variant).put("viaEnglish", via)
-                        .put("route", Variants.routeLabel(src, dst, via)).put("note", note).put("index", found.length())
+                    val item = JSONObject().put("text", variant).put("viaEnglish", false)
+                        .put("route", Variants.routeLabel(src, dst, false)).put("note", note).put("index", found.length())
                     found.put(item)
                     runOnUiThread { if (active === op) screen.send(op.id, "variant-result", item.toString()) }
                 }
             }
-            for (via in listOf(preferred, !preferred)) {
-                if (op.cancelled) throw InterruptedException()
-                report(translator.variants(text, src, dst, via), via, "")
-            }
+            if (!op.cancelled) report(translator.variants(text, src, dst, false), "")
             // Recognized speech has no capital letter or final period; NLLB often translates a sentence better.
             val formal = sentence(text.trim())
-            if (formal != text.trim() && !op.cancelled) report(translator.variants(formal, src, dst, preferred), preferred, "как предложение")
+            if (formal != text.trim() && !op.cancelled) report(translator.variants(formal, src, dst, false), "как предложение")
             JSONObject().put("count", found.length()).toString()
         }
     }
@@ -1300,158 +1102,6 @@ class MainActivity : Activity() {
             true
         }
         return if (clipRate == 0) FloatArray(0) else Resampler.to16k(out, filled, clipRate)
-    }
-
-    // ---- The AI editor ----
-
-    private fun aiModel(): File = File(pack(Variants.AI_EDITOR), Variants.AI_EDITOR_FILE)
-
-    private fun strings(array: org.json.JSONArray?): List<String> =
-        if (array == null) emptyList() else (0 until array.length()).map { array.optString(it).trim() }.filter { it.isNotEmpty() }
-
-    private fun aiLabel(src: String) = Variants.AI_EDITOR_LABEL + " · " + if (src == "sna") "правка английского" else "через английский"
-
-    /**
-     * A better translation of one phrase: {from, to, text, alternatives?, context?, spoken?}. From Shona the editor
-     * reads NLLB's English readings of the text (and of other recognitions of the same speech) and writes the
-     * English the speaker most likely meant; from Russian it rewrites the text as clear English. NLLB translates
-     * that English. Steps are reported as "ai-step"; the result is {translation, english, variant}.
-     */
-    internal fun aiImprove(id: Int, json: String) {
-        val op = newOperation(id) ?: return
-        work(op, "ai") {
-            val request = JSONObject(json)
-            val src = language(request.getString("from"))
-            val dst = language(request.getString("to"))
-            val text = request.getString("text").trim()
-            require(text.isNotEmpty() && text.codePointCount(0, text.length) <= 2000) { "Введите от 1 до 2000 символов." }
-            val alternatives = strings(request.optJSONArray("alternatives")).filter { it != text }.take(3)
-            val context = strings(request.optJSONArray("context")).takeLast(4)
-            val spoken = request.optBoolean("spoken", false)
-            models()
-            val model = aiModel()
-            val translator = translator()
-            fun step(name: String) = runOnUiThread { if (active === op) screen.send(op.id, "ai-step", name) }
-            val prompt = if (src == "sna") {
-                step("english")
-                val readings = (translator.englishOptions(text, src) +
-                    alternatives.flatMap { translator.englishOptions(it, src).take(1) }).distinct().take(5)
-                AiEditor.fromShona(readings, context, spoken)
-            } else AiEditor.fromRussian(text, alternatives, context, spoken)
-            if (op.cancelled) throw InterruptedException()
-            step("thinking")
-            val english = AiEditor.clean(AiEditor.ask(model, File(cacheDir, "litertlm"), prompt))
-            AiEditor.releaseIfTight()
-            check(english.isNotBlank()) { "ИИ-помощник не предложил перевод." }
-            if (op.cancelled) throw InterruptedException()
-            step("translating")
-            val translation = translator.fromEnglish(english, dst).trim()
-            check(translation.isNotBlank()) { "Модель вернула пустой перевод." }
-            JSONObject().put("translation", translation).put("english", english).put("variant", aiLabel(src)).toString()
-        }
-    }
-
-    /**
-     * The most sensible of several variants: {from, to, candidates: [{source, translation}], context?}. Shona
-     * candidates are judged through their English back-translations. The result is {index, answer}.
-     */
-    internal fun aiPick(id: Int, json: String) {
-        val op = newOperation(id) ?: return
-        work(op, "ai") {
-            val request = JSONObject(json)
-            val src = language(request.getString("from"))
-            val dst = language(request.getString("to"))
-            val list = request.getJSONArray("candidates")
-            val candidates = (0 until minOf(list.length(), 8)).map {
-                val item = list.getJSONObject(it)
-                item.optString("source").trim() to item.optString("translation").trim()
-            }
-            require(candidates.size >= 2) { "Нужно хотя бы два варианта." }
-            val context = strings(request.optJSONArray("context")).takeLast(4)
-            models()
-            val model = aiModel()
-            fun step(name: String) = runOnUiThread { if (active === op) screen.send(op.id, "ai-step", name) }
-            val back = if (dst == "sna") {
-                step("english")
-                val translator = translator()
-                candidates.map { (_, translation) ->
-                    if (op.cancelled) throw InterruptedException()
-                    translator.englishOptions(translation, dst).firstOrNull().orEmpty()
-                }
-            } else null
-            step("thinking")
-            val answer = AiEditor.ask(model, File(cacheDir, "litertlm"), AiEditor.pick(candidates, back, context))
-            AiEditor.releaseIfTight()
-            val index = Regex("\\d+").find(answer)?.value?.toIntOrNull()?.minus(1)?.takeIf { it in candidates.indices }
-                ?: error("ИИ-помощник не смог выбрать вариант.")
-            JSONObject().put("index", index).put("answer", answer.take(200)).toString()
-        }
-    }
-
-    /**
-     * Every phrase of a saved talk edited by the AI editor, each with the phrases before it as context.
-     * The work runs in three passes, so NLLB and the editor swap places at most twice on phones with
-     * little RAM. Each new translation replaces the phrase's journal entry and is reported as "ai-phrase".
-     */
-    internal fun aiRecording(id: Int, recording: String) {
-        val op = newOperation(id) ?: return
-        player.stop()
-        work(op, "ai-recording") {
-            val all = journal.read(Int.MAX_VALUE)
-            val entries = (0 until all.length()).map { all.getJSONObject(it) }
-                .filter { it.optString("recording") == recording && it.optString("source").isNotBlank() }
-                .sortedWith(compareBy({ it.optLong("offsetMs", 0) }, { it.optLong("at") }))
-            check(entries.isNotEmpty()) { "У записи нет переведённых фраз." }
-            val src = language(entries.first().optString("from"))
-            val dst = language(entries.first().optString("to"))
-            models()
-            val model = aiModel()
-            val translator = translator()
-            fun progress(stage: String, done: Int) = runOnUiThread {
-                if (active === op) screen.send(op.id, "ai-progress",
-                    JSONObject().put("stage", stage).put("done", done).put("total", entries.size).toString())
-            }
-            // 1. NLLB's English readings of every Shona phrase.
-            val readings = if (src == "sna") entries.mapIndexed { i, e ->
-                if (op.cancelled) throw InterruptedException()
-                progress("english", i)
-                translator.englishOptions(e.optString("source"), src)
-            } else null
-            // 2. The editor, phrase by phrase; the English it already wrote is the context for the next phrase.
-            val english = mutableListOf<String>()
-            entries.forEachIndexed { i, e ->
-                if (op.cancelled) throw InterruptedException()
-                progress("thinking", i)
-                val context = if (src == "sna") english.takeLast(3)
-                    else entries.subList(maxOf(0, i - 3), i).map { it.optString("source") }
-                val prompt = if (readings != null) AiEditor.fromShona(readings[i], context, true)
-                    else AiEditor.fromRussian(e.optString("source"), emptyList(), context, true)
-                val answer = runCatching { AiEditor.clean(AiEditor.ask(model, File(cacheDir, "litertlm"), prompt)) }.getOrElse { error ->
-                    if (op.cancelled || error is InterruptedException) throw InterruptedException()
-                    throw error
-                }
-                english.add(answer.ifBlank { readings?.get(i)?.firstOrNull().orEmpty() })
-            }
-            AiEditor.releaseIfTight()
-            // 3. NLLB translates the edited English; each phrase is saved as soon as it is ready.
-            var changed = 0
-            entries.forEachIndexed { i, e ->
-                if (op.cancelled) throw InterruptedException()
-                progress("translating", i)
-                if (english[i].isBlank()) return@forEachIndexed
-                val translation = translator.fromEnglish(english[i], dst).trim()
-                if (translation.isEmpty()) return@forEachIndexed
-                val choice = JSONObject().put("from", e.optString("from")).put("to", e.optString("to")).put("recording", recording)
-                    .put("oldSource", e.optString("source")).put("source", e.optString("source"))
-                    .put("translation", translation).put("variant", aiLabel(src))
-                if (e.has("offsetMs")) choice.put("offsetMs", e.optLong("offsetMs"))
-                journal.replacePhrase(choice)
-                changed++
-                val event = JSONObject().put("offsetMs", e.optLong("offsetMs", -1)).put("translation", translation).put("english", english[i])
-                runOnUiThread { if (active === op) screen.send(op.id, "ai-phrase", event.toString()) }
-            }
-            JSONObject().put("phrases", changed).toString()
-        }
     }
 
     internal fun recordingsJson(): String {

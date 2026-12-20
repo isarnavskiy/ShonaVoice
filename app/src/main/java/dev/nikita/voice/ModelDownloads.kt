@@ -38,6 +38,19 @@ internal class ModelDownloads(private val root: File, catalog: String) {
     init {
         root.mkdirs()
         packs = parse(catalog)
+        pruneRetired()
+    }
+
+    /** Removes retired pack folders from earlier releases so they do not waste phone storage. */
+    private fun pruneRetired() {
+        executor.execute {
+            for (id in RETIRED_PACKS) {
+                runCatching {
+                    val dir = File(root, id)
+                    if (dir.exists()) dir.deleteRecursively()
+                }
+            }
+        }
     }
 
     fun listen(listener: () -> Unit) { listeners.add(listener) }
@@ -108,11 +121,6 @@ internal class ModelDownloads(private val root: File, catalog: String) {
     /** Queue every missing pack; the single worker downloads them one after another. */
     fun downloadAll() {
         for (pack in missing()) download(pack.id)
-    }
-
-    /** Queue every pack of the catalog that is not on the phone yet: standard ones first, then optional ones. */
-    fun downloadEverything() {
-        for (pack in packs.filterNot { isReady(it) }.sortedBy { it.optional }) download(pack.id)
     }
 
     fun download(id: String) {
@@ -339,5 +347,13 @@ internal class ModelDownloads(private val root: File, catalog: String) {
 
         private const val COMPLETE = ".complete"
         private const val MB = 1024L * 1024L
+        private val RETIRED_PACKS = listOf(
+            "nllb-600m-int4",
+            "nllb-600m-int8",
+            "nllb-1.3b-int4",
+            "gemma-4-e2b",
+            "piper-ru-denis",
+            "piper-ru-ruslan"
+        )
     }
 }

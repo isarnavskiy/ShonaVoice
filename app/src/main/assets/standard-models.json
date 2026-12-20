@@ -5,7 +5,7 @@
    "id": "nllb-1.3b",
    "kind": "translation",
    "title": "NLLB 1.3B · INT8 (v4)",
-   "note": "Дообученная модель NLLB 1.3B (v4) для шона и русского, стандартная. Словарь сжат до трёх языков (1,25 ГБ вместо 1,8 ГБ): переводит точнее и загружается быстрее.",
+   "note": "Дообученная модель NLLB 1.3B (v4) для шона и русского. Словарь сжат до трёх языков (1,25 ГБ вместо 1,8 ГБ): переводит точнее и загружается быстрее.",
    "license": "CC BY-NC 4.0, Meta AI",
    "files": [
     {
@@ -31,108 +31,6 @@
      "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-v4-sentencepiece.bpe.model",
      "bytes": 1384693,
      "sha256": "a83f8fdfecb0c347cc54f0609ba476c683d9587fb29b50785f443355d5ff0704"
-    }
-   ]
-  },
-  {
-   "id": "nllb-600m-int4",
-   "kind": "translation",
-   "title": "NLLB 600M · INT4",
-   "note": "Меньшая модель NLLB в 4 битах. Самая лёгкая и быстрая, для слабых телефонов. Качество ниже, чем у INT8.",
-   "license": "CC BY-NC 4.0, Meta AI",
-   "optional": true,
-   "files": [
-    {
-     "path": "nllb-600m-int4/encoder.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-600m-int4-encoder.onnx",
-     "bytes": 361829221,
-     "sha256": "d42d1567d38de45fdb46a0a6ff98afe38438479d3afb6582623a9bba58a01a7d"
-    },
-    {
-     "path": "nllb-600m-int4/decoder.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-600m-int4-decoder-arm.onnx",
-     "bytes": 770899367,
-     "sha256": "69b688307f641f21ca12ff489a6156ba2a23cbb716acb50dace764f2e5f7d0bc"
-    },
-    {
-     "path": "nllb-600m-int4/config.json",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-600m-int4-config.json",
-     "bytes": 53,
-     "sha256": "0f61e6863db17f08c289ea5aa43219b0e5681e1d7d2fd4639796f80d15edda70"
-    },
-    {
-     "path": "nllb-600m-int4/sentencepiece.bpe.model",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-600m-int4-sentencepiece.bpe.model",
-     "bytes": 4852054,
-     "sha256": "14bb8dfb35c0ffdea7bc01e56cea38b9e3d5efcdcb9c251d6b40538e1aab555a"
-    }
-   ]
-  },
-  {
-   "id": "nllb-600m-int8",
-   "kind": "translation",
-   "title": "NLLB 600M · INT8",
-   "note": "Меньшая модель NLLB в 8 битах. Примерно вдвое быстрее 1.3B и занимает вдвое меньше памяти, но ошибается чаще.",
-   "license": "CC BY-NC 4.0, Meta AI",
-   "optional": true,
-   "files": [
-    {
-     "path": "nllb-600m-int8/encoder.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-600m-int8-encoder.onnx",
-     "bytes": 418527865,
-     "sha256": "e8863f36ffc9029f82a44dd604a2e26fbcaaed6fe9e7937ca02dddefae6d054c"
-    },
-    {
-     "path": "nllb-600m-int8/decoder.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-600m-int8-decoder.onnx",
-     "bytes": 736516707,
-     "sha256": "1ccbffbeaae8fd22cfa595b814c1d95e3bd09f9efa8b6bb9f3a2abbf15e775a2"
-    },
-    {
-     "path": "nllb-600m-int8/config.json",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-600m-int8-config.json",
-     "bytes": 53,
-     "sha256": "0f61e6863db17f08c289ea5aa43219b0e5681e1d7d2fd4639796f80d15edda70"
-    },
-    {
-     "path": "nllb-600m-int8/sentencepiece.bpe.model",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-600m-int8-sentencepiece.bpe.model",
-     "bytes": 4852054,
-     "sha256": "14bb8dfb35c0ffdea7bc01e56cea38b9e3d5efcdcb9c251d6b40538e1aab555a"
-    }
-   ]
-  },
-  {
-   "id": "nllb-1.3b-int4",
-   "kind": "translation",
-   "title": "NLLB 1.3B · INT4",
-   "note": "Большая модель NLLB в 4 битах. Почти как 1.3B INT8 по качеству, но меньше по размеру и памяти.",
-   "license": "CC BY-NC 4.0, Meta AI",
-   "optional": true,
-   "files": [
-    {
-     "path": "nllb-1.3b-int4/encoder.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-int4-encoder.onnx",
-     "bytes": 583331473,
-     "sha256": "b18bf1617ef97bff24066d6500ab437ea2e972d0bff8be43eb1ba3874d62aa8d"
-    },
-    {
-     "path": "nllb-1.3b-int4/decoder.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-int4-decoder-arm.onnx",
-     "bytes": 1260698607,
-     "sha256": "dfe526cd41160e6e93316bd92f75df08d9c66464b89d18510c73b044042845f9"
-    },
-    {
-     "path": "nllb-1.3b-int4/config.json",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-int4-config.json",
-     "bytes": 53,
-     "sha256": "0f61e6863db17f08c289ea5aa43219b0e5681e1d7d2fd4639796f80d15edda70"
-    },
-    {
-     "path": "nllb-1.3b-int4/sentencepiece.bpe.model",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-int4-sentencepiece.bpe.model",
-     "bytes": 4852054,
-     "sha256": "14bb8dfb35c0ffdea7bc01e56cea38b9e3d5efcdcb9c251d6b40538e1aab555a"
     }
    ]
   },
@@ -201,34 +99,6 @@
    ]
   },
   {
-   "id": "piper-ru-denis",
-   "kind": "voice-ru",
-   "title": "Piper · Денис",
-   "note": "Нейросетевой русский голос Piper, 22 кГц.",
-   "license": "Piper voice, see rhasspy/piper-voices",
-   "files": [
-    {
-     "path": "piper-ru-denis/model.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-denis.onnx",
-     "bytes": 63149192,
-     "sha256": "75c9f1117d5e4a620a20cb665408adc0828699f4a7a2eb44a233f8c34096be04"
-    },
-    {
-     "path": "piper-ru-denis/tokens.txt",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-denis.tokens.txt",
-     "bytes": 907,
-     "sha256": "2619c1a9de1bcf928162f40c583caf39368cfd6b2340c7bcad51dc634411ec36"
-    },
-    {
-     "path": "espeak-ng-data.zip",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/espeak-ng-data.zip",
-     "bytes": 9016636,
-     "sha256": "61c74f08a538e1b233830eedc21be366048111aac2f2050c0fcd685a8fab80d7",
-     "unzip": "espeak-ng-data"
-    }
-   ]
-  },
-  {
    "id": "piper-ru-dmitri",
    "kind": "voice-ru",
    "title": "Piper · Дмитрий",
@@ -246,34 +116,6 @@
      "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-dmitri.tokens.txt",
      "bytes": 907,
      "sha256": "2619c1a9de1bcf928162f40c583caf39368cfd6b2340c7bcad51dc634411ec36"
-    },
-    {
-     "path": "espeak-ng-data.zip",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/espeak-ng-data.zip",
-     "bytes": 9016636,
-     "sha256": "61c74f08a538e1b233830eedc21be366048111aac2f2050c0fcd685a8fab80d7",
-     "unzip": "espeak-ng-data"
-    }
-   ]
-  },
-  {
-   "id": "piper-ru-ruslan",
-   "kind": "voice-ru",
-   "title": "Piper · Руслан",
-   "note": "Нейросетевой русский голос Piper, 22 кГц.",
-   "license": "Piper voice, see rhasspy/piper-voices",
-   "files": [
-    {
-     "path": "piper-ru-ruslan/model.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-ruslan.onnx",
-     "bytes": 63149192,
-     "sha256": "3cb25352186ef2ae116f994ca4a06444a07c11187c8aa1c9e3e64aafea99b054"
-    },
-    {
-     "path": "piper-ru-ruslan/tokens.txt",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/piper-ru-ruslan.tokens.txt",
-     "bytes": 921,
-     "sha256": "87c8ef66eae5473ed0cc0366b3964c736ca6c5f676c979522ea31234e47430b9"
     },
     {
      "path": "espeak-ng-data.zip",
@@ -308,22 +150,6 @@
      "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/whisper-tiny-tokens.txt",
      "bytes": 816730,
      "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
-    }
-   ]
-  },
-  {
-   "id": "gemma-4-e2b",
-   "kind": "ai-editor",
-   "title": "Gemma 4 E2B · ИИ-помощник",
-   "note": "Языковая модель Google Gemma 4 E2B для LiteRT-LM. Правит английский промежуточный перевод, учитывает соседние фразы и выбирает лучший вариант. Скачивается по желанию.",
-   "license": "Apache 2.0, Google",
-   "optional": true,
-   "files": [
-    {
-     "path": "gemma-4-e2b/gemma-4-E2B-it.litertlm",
-     "url": "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
-     "bytes": 2588147712,
-     "sha256": "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
     }
    ]
   }

@@ -15,11 +15,11 @@ class Nllb(private val directory: File) {
     private val tokenizer = File(directory, "sentencepiece.bpe.model").absolutePath
 
     /**
-     * [beam] compares three continuations into Shona. Without it every direction decodes one, which is faster.
-     * [viaEnglish] translates into English first and then into the target language.
+     * [beam] compares three continuations. Without it every direction decodes one, which is faster.
+     * [viaEnglish] translates into English first and then into the target language (disabled by default in v1.14.0).
      */
     fun translate(text: String, src: String, dst: String, beam: Boolean = true,
-                  viaEnglish: Boolean = src == "sna" && dst == "rus"): String {
+                  viaEnglish: Boolean = false): String {
         require(setOf(src, dst) == setOf("rus", "sna")) { "Неизвестное направление перевода." }
         require(text.isNotBlank()) { "Нет текста для перевода." }
         require(text.codePointCount(0, text.length) <= 2000) { "Текст превышает 2000 символов." }
@@ -49,13 +49,6 @@ class Nllb(private val directory: File) {
         }
         return directAll(text, src, dst, beam = true, allBeams = true)
     }
-
-    /** Up to [BEAMS] different English readings of [text], most likely first. The AI editor compares them. */
-    fun englishOptions(text: String, src: String): List<String> =
-        directAll(text, src, ENGLISH, beam = true, allBeams = true).filter { it.isNotBlank() }
-
-    /** [english] in [dst]: the last step after the AI editor wrote the English. */
-    fun fromEnglish(english: String, dst: String): String = direct(english, ENGLISH, dst, true)
 
     private fun direct(text: String, src: String, dst: String, beam: Boolean): String =
         directAll(text, src, dst, beam, allBeams = false).first()
