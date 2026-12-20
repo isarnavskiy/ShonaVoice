@@ -4,33 +4,33 @@
   {
    "id": "nllb-1.3b",
    "kind": "translation",
-   "title": "NLLB 1.3B · INT8",
-   "note": "Большая модель NLLB в 8 битах, стандартная. Самая точная, но и самая медленная из четырёх.",
+   "title": "NLLB 1.3B · INT8 (v4)",
+   "note": "Дообученная модель NLLB 1.3B (v4) для шона и русского, стандартная. Словарь сжат до трёх языков (1,25 ГБ вместо 1,8 ГБ): переводит точнее и загружается быстрее.",
    "license": "CC BY-NC 4.0, Meta AI",
    "files": [
     {
      "path": "nllb-1.3b/encoder.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-encoder.onnx",
-     "bytes": 772227411,
-     "sha256": "31fa7d03a1593162d904d01e719774c8cc50832c0fad88c5fd3c93be0e94053c"
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-v4-encoder.onnx",
+     "bytes": 579540307,
+     "sha256": "2fc303aa132ac1348c54c0fabe08eb2ac8708e556f9107569adf5ed242c36592"
     },
     {
      "path": "nllb-1.3b/decoder.onnx",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-decoder.onnx",
-     "bytes": 1141603646,
-     "sha256": "eb5dd2eb664038d5bc58a4fc675fca42558a854253400c6679a2dd14af606737"
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-v4-decoder.onnx",
+     "bytes": 756229438,
+     "sha256": "c80d1e31237a469e1522aba0cfbd6165d37fb03746d927d9f14f4097a48f2240"
     },
     {
      "path": "nllb-1.3b/config.json",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-config.json",
-     "bytes": 53,
-     "sha256": "0f61e6863db17f08c289ea5aa43219b0e5681e1d7d2fd4639796f80d15edda70"
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-v4-config.json",
+     "bytes": 64,
+     "sha256": "6ece4b45306a86160ee93a91a79d42c175d85c5c2a0ae5375d1f83fd2107fc42"
     },
     {
      "path": "nllb-1.3b/sentencepiece.bpe.model",
-     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-sentencepiece.bpe.model",
-     "bytes": 4852054,
-     "sha256": "14bb8dfb35c0ffdea7bc01e56cea38b9e3d5efcdcb9c251d6b40538e1aab555a"
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/nllb-1.3b-v4-sentencepiece.bpe.model",
+     "bytes": 1384693,
+     "sha256": "a83f8fdfecb0c347cc54f0609ba476c683d9587fb29b50785f443355d5ff0704"
     }
    ]
   },
