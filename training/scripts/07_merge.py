@@ -18,6 +18,8 @@ from pathlib import Path
 import torch
 from transformers import AutoModelForSeq2SeqLM
 
+from common import resolve_model, silence_hf_warnings
+
 TOKENIZER_FILES = ["sentencepiece.bpe.model", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"]
 
 
@@ -50,11 +52,13 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
+    model_path = resolve_model(args.model)
+    silence_hf_warnings()
     if args.adapter:
         from peft import PeftModel
 
-        print("Загружаю основу в float32...")
-        model = AutoModelForSeq2SeqLM.from_pretrained(args.model, dtype=torch.float32)
+        print(f"Загружаю основу ({model_path}) в float32...")
+        model = AutoModelForSeq2SeqLM.from_pretrained(model_path, dtype=torch.float32)
         print("Вливаю LoRA...")
         model = PeftModel.from_pretrained(model, args.adapter).merge_and_unload()
     elif args.full:
@@ -64,7 +68,7 @@ def main():
 
     model.config.use_cache = True
     model.save_pretrained(out)
-    copy_tokenizer(args.model, out)
+    copy_tokenizer(model_path, out)
     size = sum(f.stat().st_size for f in out.iterdir()) / 2**30
     print(f"Готово: {out} ({size:.1f} ГБ)")
 

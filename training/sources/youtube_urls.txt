@@ -1,0 +1,23 @@
+# Проверенные YouTube-каналы по языку шона (HTTP 200, ревизия 2026-12-19)
+# Используется скриптом: python scripts/01b_youtube_subs.py --max-videos 50
+#
+# ВАЖНО:
+# 1) Сначала запускайте БЕЗ --allow-auto (только ручные субтитры) и с --max-videos 50,
+#    чтобы быстро оценить, на каких каналах есть парные субтитры (sn + en / sn + ru).
+# 2) Будьте осторожны с --allow-auto для пары sn+ru: файл youtube.sna-rus.tsv сейчас
+#    идёт в обучение с весом x4 без фильтра LaBSE — проверяйте его глазами перед обучением.
+# 3) Обучающие каналы ниже также отлично подходят для загрузки отдельных уроков в NotebookLM.
+
+# --- Обучающие каналы (уроки, фразы, диалоги, базовый шона) ---
+https://www.youtube.com/@speak-shona
+https://www.youtube.com/@Shonaland
+https://www.youtube.com/@Shona4Allofficial
+https://www.youtube.com/@SARURAKIDS
+https://www.youtube.com/@learnshona-ds4yh
+https://www.youtube.com/@Zimerica
+https://www.youtube.com/@LearnShona
+
+# --- Живая зимбабвийская речь (новости, ток-шоу, комедийные скетчи, интервью) ---
+https://www.youtube.com/@voazimbabwe
+https://www.youtube.com/@BustopTV
+https://www.youtube.com/@MagambaTV

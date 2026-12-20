@@ -6,6 +6,7 @@ import gzip
 import json
 import re
 import unicodedata
+import warnings
 from pathlib import Path
 
 # Коды языков NLLB-200
@@ -18,7 +19,20 @@ RAW = DATA / "raw"
 CLEAN = DATA / "clean"
 TRAIN = DATA / "train"
 MODELS = Path("models")
+PRETRAINED = Path("pretrained")
 OUT = Path("out")
+
+
+def resolve_model(name: str) -> str:
+    """Если модель заранее скачана в pretrained/<имя>, возвращаем локальный путь (без интернета)."""
+    p = Path(name)
+    if p.exists():
+        return str(p)
+    tail = name.rstrip("/").split("/")[-1]
+    local = PRETRAINED / tail
+    if local.is_dir() and (local / "config.json").exists():
+        return str(local)
+    return name
 
 CYRILLIC = re.compile(r"[А-Яа-яЁё]")
 LATIN = re.compile(r"[A-Za-z]")
@@ -97,18 +111,67 @@ def write_jsonl(path: Path, rows):
     return n
 
 
+def benchmark_available(name: str, split: str = "devtest") -> bool:
+    folder = RAW / name
+    return all((folder / f"{split}.{lang}.txt").exists() for lang in (SNA, RUS, ENG))
+
+
+def resolve_benchmark(source: str = "auto", split: str = "devtest") -> str:
+    """Выбирает эталонный набор: сначала FLORES+, при отсутствии — NTREX-128 или FLEURS."""
+    if source != "auto":
+        return source
+    for candidate in ("flores", "ntrex", "fleurs"):
+        if benchmark_available(candidate, split):
+            return candidate
+    return "flores"
+
+
+def benchmark(source: str, lang: str, split: str):
+    """Строки эталонного набора (flores, ntrex, fleurs) для языка в одном порядке."""
+    resolved = resolve_benchmark(source, split)
+    path = RAW / resolved / f"{split}.{lang}.txt"
+    if not path.exists():
+        raise SystemExit(
+            f"Нет файла {path}. Выполните шаг 01 (скачивание FLORES+ после `hf auth login`) "
+            "или используйте `--benchmark ntrex` / `--benchmark fleurs`."
+        )
+    return path.read_text(encoding="utf-8").splitlines()
+
+
 def flores(lang: str, split: str):
     """Строки FLORES+ для языка в одном порядке (dev или devtest)."""
-    path = RAW / "flores" / f"{split}.{lang}.txt"
-    if not path.exists():
-        raise SystemExit(f"Нет файла {path}. Сначала выполните шаг 01 (скачивание FLORES+).")
-    return path.read_text(encoding="utf-8").splitlines()
+    return benchmark("flores", lang, split)
+
+
+def silence_hf_warnings(model=None):
+    """Убирает повторяющиеся предупреждения transformers (например про max_new_tokens vs max_length)."""
+    warnings.filterwarnings("ignore", message=".*max_new_tokens.*")
+    warnings.filterwarnings("ignore", message=".*max_length.*")
+    try:
+        from transformers.utils import logging as hf_logging
+
+        hf_logging.set_verbosity_error()
+    except Exception:
+        pass
+    if model is not None:
+        gen_cfg = getattr(model, "generation_config", None)
+        if gen_cfg is not None and getattr(gen_cfg, "max_length", None) is not None:
+            gen_cfg.max_length = None
+
+
+def progress_bar(done: int, total: int, width: int = 20) -> str:
+    """Компактная текстовая шкала прогресса: [██████████░░░░░░░░░░]  50%."""
+    pct = 100.0 * done / max(1, total)
+    pct = max(0.0, min(100.0, pct))
+    filled = int(round(width * pct / 100.0))
+    return f"[{'█' * filled}{'░' * (width - filled)}] {pct:5.1f}%"
 
 
 def translate_batch(model, tokenizer, texts, src_lang, tgt_lang, num_beams=4, max_new_tokens=256):
     """Перевод списка строк моделью NLLB (или её LoRA-версией)."""
     import torch
 
+    silence_hf_warnings(model)
     tokenizer.src_lang = src_lang
     enc = tokenizer(texts, return_tensors="pt", padding=True, truncation=True, max_length=256).to(model.device)
     with torch.inference_mode():

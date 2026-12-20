@@ -59,7 +59,7 @@ def main():
         folder, _, decoder = rest.partition(":")
         root = Path(folder)
         config = json.loads((root / "config.json").read_text())
-        config["eng"] = 256047
+        config.setdefault("eng", 256047)
         sp = spm.SentencePieceProcessor(model_file=str(root / "sentencepiece.bpe.model"))
         level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
         enc, enc_load = session(root / "encoder.onnx", level, 4)

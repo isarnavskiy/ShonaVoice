@@ -1,0 +1,12 @@
+# Скопируйте этот файл в Windows как:
+#   C:\Users\<ВАШЕ_ИМЯ>\.wslconfig
+# Затем выполните в PowerShell:
+#   wsl --shutdown
+# и откройте Ubuntu 24.04 снова.
+#
+# Для ПК с 32 ГБ ОЗУ оставьте как есть.
+# Для ПК с 16 ГБ ОЗУ поменяйте на: memory=12GB и swap=40GB.
+
+[wsl2]
+memory=26GB
+swap=32GB

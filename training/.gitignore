@@ -1,0 +1,12 @@
+# Скачанные датасеты, предобученные веса, кеши, колёса pip и результаты обучения
+data/
+models/
+out/
+pretrained/
+wheelhouse/
+hf_cache/
+.venv*/
+__pycache__/
+*.pyc
+*.log
+*.part

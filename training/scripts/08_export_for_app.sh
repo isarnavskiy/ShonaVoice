@@ -15,10 +15,16 @@ set -euo pipefail
 MERGED="${1:-models/merged-1.3b}"
 NAME="${2:-nllb-1.3b-snru}"
 INT4="${3:-}"
-REPO="${REPO:-ShonaVoice}"   # папка с клоном репозитория ShonaVoice
+if [ -z "${REPO:-}" ]; then
+  if [ -f "../tools/variants/build_nllb_large.py" ]; then
+    REPO=".."
+  else
+    REPO="ShonaVoice"
+  fi
+fi
 
 if [ ! -f "$REPO/tools/variants/build_nllb_large.py" ]; then
-  echo "Не найден $REPO/tools/variants/build_nllb_large.py. Запустите из рабочей папки (~/shona-mt), где лежит клон ShonaVoice."
+  echo "Не найден $REPO/tools/variants/build_nllb_large.py. Укажите REPO=/путь/к/ShonaVoice или запустите из training/."
   exit 1
 fi
 python -c "import optimum, onnxruntime, transformers; assert onnxruntime.__version__ == '1.22.0', onnxruntime.__version__; print('окружение экспорта: transformers', transformers.__version__, 'onnxruntime', onnxruntime.__version__)"
@@ -29,12 +35,21 @@ EXPORT="out/onnx-export-$NAME"
 echo "1/4 Экспорт в ONNX (10–30 минут)..."
 rm -rf "$EXPORT"
 optimum-cli export onnx --model "$MERGED" --task text2text-generation-with-past --no-post-process "$EXPORT"
+if [ -f "$MERGED/app_config.json" ]; then
+  cp "$MERGED/app_config.json" "$EXPORT/app_config.json"
+fi
 
 echo "2/4 Сжатие в INT8 и раскладка, которую читает приложение..."
 python "$REPO/tools/variants/build_nllb_large.py" "$EXPORT" "out/$NAME"
+if [ -f "$MERGED/app_config.json" ]; then
+  cp "$MERGED/app_config.json" "out/$NAME/config.json"
+fi
 if [ "$INT4" = "int4" ]; then
   echo "    и INT4..."
   python "$REPO/tools/variants/build_nllb_large.py" --bits 4 "$EXPORT" "out/$NAME-int4"
+  if [ -f "$MERGED/app_config.json" ]; then
+    cp "$MERGED/app_config.json" "out/$NAME-int4/config.json"
+  fi
 fi
 rm -rf "$EXPORT"
 

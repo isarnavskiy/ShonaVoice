@@ -312,9 +312,11 @@ def finish(export: Path, out: Path, work: Path):
     onnx.save(model, str(out / "decoder.onnx"))
     shutil.rmtree(work)
 
-    # Same tokenizer and language tokens as the built-in 600M model (tools/release-pack.json).
+    # Same tokenizer and language tokens as the built-in 600M model (or pruned app_config.json if present).
     shutil.copy(export / "sentencepiece.bpe.model", out / "sentencepiece.bpe.model")
-    (out / "config.json").write_text(json.dumps(CONFIG))
+    app_cfg = export / "app_config.json"
+    cfg = json.loads(app_cfg.read_text(encoding="utf-8")) if app_cfg.is_file() else CONFIG
+    (out / "config.json").write_text(json.dumps(cfg))
     for name in sorted(p.name for p in out.iterdir()):
         print(name, (out / name).stat().st_size, flush=True)
 

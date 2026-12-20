@@ -1,0 +1,47 @@
+# Готовые источники для загрузки в NotebookLM (ревизия 2026-12-19)
+# Рекомендуется разбить на 3–4 отдельных блокнота, чтобы извлекать TSV частями без потерь.
+# Готовые промпты для извлечения TSV см. в training/sources/SOURCES_CATALOG.md (раздел 2.4).
+# Куда сохранять выгрузки:
+#   английский<TAB>шона  -> training/data/custom/nl_*.eng-sna.tsv  (пройдёт автоперевод + LaBSE, вес x3)
+#   шона<TAB>русский     -> training/data/custom/nl_*.sna-rus.tsv  (прямые пары, вес x4)
+
+# ==============================================================================
+# БЛОКНОТ 1 — Открытые PDF-учебники (скачать и загрузить файлами в NotebookLM)
+# ==============================================================================
+# FSI Shona Basic Course (534 стр., 17.87 МБ, Public Domain — диалоги и дриллы):
+https://fsi-languages.yojik.eu/languages/FSI/Shona/Basic/FSI%20-%20Shona%20Basic%20Course%20-%20Student%20Text.pdf
+# Derek Fivaz & Jeanette Ratzlaff — Shona Language Lessons, New Edition (22.15 МБ):
+https://archive.org/download/fivaz-ratzlaff-shona-language-lessons-new-edition/Fivaz%20%26%20Ratzlaff%20-%20Shona%20Language%20Lessons%2C%20New%20Edition.pdf
+
+# ==============================================================================
+# БЛОКНОТ 2 — Веб-разговорники и учебные страницы (вставлять как Web URL)
+# ==============================================================================
+https://omniglot.com/language/phrases/shona.php
+https://omniglot.com/writing/shona.php
+https://ilanguages.org/shona_phrases.php
+https://ilanguages.org/shona.php
+https://learn101.org/shona_phrases.php
+https://learn101.org/shona.php
+https://lughayangu.com/shona
+https://www.speakshona.com/
+https://en.wikivoyage.org/wiki/Shona_phrasebook
+https://en.wikibooks.org/wiki/Shona
+
+# ==============================================================================
+# БЛОКНОТ 3 — Обучающие YouTube-каналы (в NotebookLM вставлять ссылки на конкретные видео/уроки)
+# ==============================================================================
+https://www.youtube.com/@speak-shona
+https://www.youtube.com/@Shonaland
+https://www.youtube.com/@Shona4Allofficial
+https://www.youtube.com/@SARURAKIDS
+https://www.youtube.com/@learnshona-ds4yh
+https://www.youtube.com/@Zimerica
+https://www.youtube.com/@LearnShona
+
+# ==============================================================================
+# БЛОКНОТ 4 (опционально) — Официальные параллельные PDF (Конституция Зимбабве 2013)
+# ==============================================================================
+# Английский PDF:
+https://www.veritaszim.net/sites/veritas_d/files/Constitution%20of%20Zimbabwe%20Amendment%20%28No.%2020%29.pdf
+# Шона PDF (Bumbiro reMitemo):
+https://www.veritaszim.net/sites/veritas_d/files/Constitution%20of%20Zimbabwe%202013%20%28PDF%20Format%29%20SHONA.pdf
