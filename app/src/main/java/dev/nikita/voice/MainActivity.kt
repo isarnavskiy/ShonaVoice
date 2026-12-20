@@ -842,7 +842,7 @@ class MainActivity : Activity() {
                         SherpaModels.releaseLanguage()
                     }
                     pcm
-                }.trim().also {
+                }.trim().let { fixRecognized(it, op.inputLanguage!!) }.also {
                     require(it.isNotBlank()) { "Не удалось разобрать речь. Повторите запись или введите текст." }
                 }
             }
@@ -991,7 +991,7 @@ class MainActivity : Activity() {
                 val audio = Resampler.to16k(pcm, pcm.size, rate)
                 val raw = recognize(path, src) { audio }.trim()
                 if (raw.isEmpty() || !SpeechFilter.plausible(raw, src, seconds) || !current()) return@execute
-                val text = sentence(if (src == "rus") SpeechFilter.fixRussian(raw) else raw)
+                val text = sentence(fixRecognized(raw, src))
                 val event = JSONObject().put("chunk", chunk).put("source", text)
                 runOnUiThread { if (active === op) screen.send(op.id, "live-draft", event.toString()) }
                 if (!current()) return@execute
@@ -1053,7 +1053,7 @@ class MainActivity : Activity() {
                     val raw = recognize(path, src) { piece }.trim()
                     // Noise, breathing and echo produce short letter salad; it is not worth translating.
                     if (raw.isEmpty() || !SpeechFilter.plausible(raw, src, piece.size / 16_000.0)) null
-                    else if (src == "rus") SpeechFilter.fixRussian(raw) else raw
+                    else fixRecognized(raw, src)
                 }
                 val recognized = SystemClock.elapsedRealtime()
                 if (texts.isEmpty() || op.cancelled) {
@@ -1104,6 +1104,12 @@ class MainActivity : Activity() {
                 runOnUiThread { if (active === op) screen.send(op.id, "live-queue", left.toString()) }
             }
         }
+    }
+
+    private fun fixRecognized(raw: String, lang: String): String = when (lang) {
+        "rus" -> SpeechFilter.fixRussian(raw)
+        "sna" -> SpeechFilter.fixShona(raw)
+        else -> raw
     }
 
     /** A recognized phrase as a sentence: capital first letter and a final period. */
@@ -1161,7 +1167,7 @@ class MainActivity : Activity() {
                 val audio = Resampler.to16k(pcm, count, rate)
                 val raw = recognize(path, src) { audio }.trim()
                 if (raw.isEmpty() || !SpeechFilter.plausible(raw, src, audio.size / 16_000.0)) return
-                val text = sentence(if (src == "rus") SpeechFilter.fixRussian(raw) else raw)
+                val text = sentence(fixRecognized(raw, src))
                 val translation = translator().translate(text, src, dst, beam = !fastTranslation, viaEnglish = via).trim()
                 if (translation.isEmpty()) return
                 val entry = JSONObject().put("at", startedAt + offsetMs).put("from", code(src)).put("to", code(dst))
@@ -1170,30 +1176,38 @@ class MainActivity : Activity() {
                 entries.add(entry)
                 runOnUiThread { if (active === op) screen.send(op.id, "re-phrase", entry.toString()) }
             }
-            /** Cuts the window at its quietest 20 ms between 7 and 12 seconds. */
+            /** Cuts the window at the middle of the quietest 240 ms breath pause between 7 and 15 seconds. */
             fun cut(rate: Int): Int {
-                val frame = rate / 50
+                val frame = (rate / 50).coerceAtLeast(1)
+                val span = 12 * frame // 240 ms avoids cutting inside 20 ms stop-consonant closures
+                if (filled <= 7 * rate + span) return filled
                 var best = filled
                 var bestEnergy = Double.MAX_VALUE
                 var at = 7 * rate
-                while (at + frame <= filled) {
+                while (at + span <= filled) {
+                    var mean = 0.0
+                    for (i in at until at + span) mean += window[i]
+                    mean /= span
                     var e = 0.0
-                    for (i in at until at + frame) e += window[i].toDouble() * window[i]
-                    if (e < bestEnergy) { bestEnergy = e; best = at + frame / 2 }
+                    for (i in at until at + span) {
+                        val d = window[i] - mean
+                        e += d * d
+                    }
+                    if (e < bestEnergy) { bestEnergy = e; best = at + span / 2 }
                     at += frame
                 }
                 return best
             }
             Recordings.decode(file) { block, count, rate ->
                 if (op.cancelled) return@decode false
-                if (windowRate == 0) { windowRate = rate; window = ShortArray(13 * rate) }
+                if (windowRate == 0) { windowRate = rate; window = ShortArray(16 * rate) }
                 var used = 0
                 while (used < count) {
                     val take = minOf(count - used, window.size - filled)
                     System.arraycopy(block, used, window, filled, take)
                     filled += take
                     used += take
-                    if (filled >= 12 * rate) {
+                    if (filled >= 15 * rate) {
                         val at = cut(rate)
                         piece(window, at, rate, consumed)
                         System.arraycopy(window, at, window, 0, filled - at)
@@ -1236,7 +1250,7 @@ class MainActivity : Activity() {
                 if (op.cancelled) throw InterruptedException()
                 val heard = raw.trim()
                 if (heard.isEmpty() || !SpeechFilter.plausible(heard, src, seconds)) return
-                val text = sentence(if (src == "rus") SpeechFilter.fixRussian(heard) else heard)
+                val text = sentence(fixRecognized(heard, src))
                 val key = text.lowercase(java.util.Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
                 if (key.isEmpty() || !seen.add(key)) return
                 val translation = translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via).trim()
@@ -1482,7 +1496,7 @@ class MainActivity : Activity() {
             var at = 0
             for (c in chunks) { System.arraycopy(c, 0, audio, at, c.size); at += c.size }
             recordings.setDirection(recording, lang, if (lang == "ru") "sn" else "ru")
-            recognize(models(), src) { audio }.trim().also {
+            recognize(models(), src) { audio }.trim().let { fixRecognized(it, src) }.also {
                 require(it.isNotBlank()) { "Не удалось разобрать речь в записи." }
             }
         }
