@@ -137,6 +137,21 @@
    ]
   },
   {
+   "id": "mms-sna-v2",
+   "kind": "asr-sna",
+   "title": "MMS-1B · Шона (v2)",
+   "note": "Дообученный адаптер распознавания живой речи шона (WaxalNLP + FLEURS + шум). Переиспользует встроенный ствол MMS и весит всего 15 МБ.",
+   "license": "CC BY-NC 4.0, Meta AI; CC BY 4.0, Google WaxalNLP & FLEURS",
+   "files": [
+    {
+     "path": "mms-sna-v2/sna-v2.onnx",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/mms-sna-v2.onnx",
+     "bytes": 15181824,
+     "sha256": "deaf8c2651b301fa347f90eb278e33c8a9ce6a4030b8ada226b2fecc033579d0"
+    }
+   ]
+  },
+  {
    "id": "gigaam-ru",
    "kind": "asr-ru",
    "title": "GigaAM (Сбер)",

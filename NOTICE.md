@@ -17,6 +17,7 @@
 
 | Компонент | Происхождение | Изменения |
 | --- | --- | --- |
+| MMS-1B · Шона (v2) | [Meta AI, MMS-1B-all](https://huggingface.co/facebook/mms-1b-all) (CC BY-NC 4.0), [OpenVoiceOS](https://huggingface.co/OpenVoiceOS/mms-1b-all-onnx/tree/6007394849e9b73c001ed688be99f5b6ad3f464c), [Google WaxalNLP](https://huggingface.co/datasets/google/WaxalNLP) и [Google FLEURS](https://huggingface.co/datasets/google/fleurs) (CC BY 4.0) | Дообученный адаптер шона (`2,23M` параметров, `sna-v2.onnx`, 15,2 МБ) на живой речи и шумовых аугментациях; переиспользует встроенный файл весов `model.int8.onnx_data` |
 | NLLB-200 distilled 1.3B | [Meta AI](https://huggingface.co/facebook/nllb-200-distilled-1.3B), CC BY-NC 4.0 | Экспорт в ONNX через Optimum, динамическое INT8-квантование, выходы для выбора нескольких продолжений ([tools/variants/build_nllb_large.py](tools/variants/build_nllb_large.py)) |
 | Голоса Piper ru_RU: Денис, Дмитрий, Ирина, Руслан | [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU) в упаковке [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models), данные espeak-ng (GPL-3.0) | Без изменений. Лицензия каждого голоса указана в его карточке модели |
 | Whisper tiny (определение языка речи) | [OpenAI Whisper](https://github.com/openai/whisper), MIT, в упаковке [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) (sherpa-onnx-whisper-tiny, INT8) | Без изменений. Используется только как «русская речь или нет» |

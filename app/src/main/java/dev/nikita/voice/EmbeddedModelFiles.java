@@ -111,6 +111,8 @@ final class EmbeddedModelFiles {
         Set<String> keep = new HashSet<>();
         for (Model m : models) keep.add(new File(root, m.path).getCanonicalPath());
         keep.add(new File(root, INDEX).getCanonicalPath());
+        keep.add(new File(root, "asr/sna-v2.onnx").getCanonicalPath());
+        keep.add(new File(root, "asr/sna-v2.onnx.ok").getCanonicalPath());
         prune(root, keep, root.getCanonicalPath() + File.separator);
     }
 
