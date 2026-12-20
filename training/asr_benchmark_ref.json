@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "description": "Реальная разговорная запись на шона (с английскими вставками и шумом автомобиля) для честного сравнения ASR-моделей и сквозного перевода на русский.",
+  "audio_relpath": "Примеры/WhatsApp Audio 2026-12-09 at 15.50.45.m4a",
+  "segments": [
+    {
+      "id": 1,
+      "start": 0.0,
+      "end": 14.5,
+      "ref_sn": "Muri sei, muri sei. Zita rangu ndinonzi Taurai Tandi. Ndakazvarwa kwaRusape makore apfuura ayo, muna 1993.",
+      "ref_ru": "Здравствуйте, здравствуйте! Меня зовут Таурай Танди. Я родился в Русапе в 1993 году."
+    },
+    {
+      "id": 2,
+      "start": 14.5,
+      "end": 27.5,
+      "ref_sn": "Ndakura kwaRusape, ndakakura nambuya. Ndakakura nambuya ndobva ndazoenda kuchikoro from grade one kusvika grade five.",
+      "ref_ru": "Вырос в Русапе, меня растила бабушка. Там пошёл в школу и учился с первого по пятый класс."
+    },
+    {
+      "id": 3,
+      "start": 27.5,
+      "end": 42.5,
+      "ref_sn": "Ndabva grade five pandazoenda kuHarare, pandaaita grade six, bva ndasvika grade seven, ndobva ndazoenda ku boarding school St John's kwaChikwaka.",
+      "ref_ru": "После пятого класса переехал в Хараре, там окончил шестой и седьмой классы, потом пошёл в школу-интернат St John's в Чикваке."
+    },
+    {
+      "id": 4,
+      "start": 42.5,
+      "end": 54.5,
+      "ref_sn": "Ndabva ipapo ndokubva ndambogara muHarare. Ndobva papfuura makore anokwana kuita iwayo mana.",
+      "ref_ru": "После этого какое-то время жил в Хараре — так прошло около четырёх лет."
+    },
+    {
+      "id": 5,
+      "start": 54.5,
+      "end": 67.5,
+      "ref_sn": "Ipapo taimboshanda, ndikamboshanda kunonzi ku Perfect Bakery. Ndamboshanda ikoko ndofunga zvingori zviri zve two months.",
+      "ref_ru": "Потом я поработал в пекарне Perfect Bakery, проработал там около двух месяцев."
+    },
+    {
+      "id": 6,
+      "start": 67.5,
+      "end": 77.5,
+      "ref_sn": "Zviri zve two months, after two months ndakazochinja imwe company, pandazoenda ku Zimbabwe Military Academy.",
+      "ref_ru": "Через два месяца сменил место и поступил в Военную академию Зимбабве."
+    },
+    {
+      "id": 7,
+      "start": 77.5,
+      "end": 90.5,
+      "ref_sn": "Takamhanya ten kilometres, dzakadzairwadza, ndakarwadziwa ndoo pandakarwadziwa ipapo, ten kilometres, tikambogara ikoko two years.",
+      "ref_ru": "Мы бегали десять километров, было очень тяжело, мне было больно. Мы пробыли там два года."
+    },
+    {
+      "id": 8,
+      "start": 90.5,
+      "end": 109.5,
+      "ref_sn": "Patakazobva ikoko bva tazoenda ku OPC, tabva ku OPC ndobva tazoenda ku Russia. Takatoita makore anokwana kuita masere, ndobva tadzoka kumba.",
+      "ref_ru": "Когда ушли оттуда, нас направили в OPC, а из OPC мы поехали в Россию. Пробыли там около восьми лет, потом вернулись домой."
+    },
+    {
+      "id": 9,
+      "start": 109.5,
+      "end": 118.5,
+      "ref_sn": "Ndobva tatanga kutoshanda kushanda, pandakasangana nabururu wangu, bva tatanga kushanda tese.",
+      "ref_ru": "Начал работать; когда встретился со своим братом, мы стали работать вместе."
+    },
+    {
+      "id": 10,
+      "start": 118.5,
+      "end": 136.5,
+      "ref_sn": "Gore rino ndakazoroora ndikaita mwana. Mwana wangu atove nemwedzi minomwe, atokura, akutogona kuti baba. Can you imagine?",
+      "ref_ru": "В этом году я женился, и у меня родился ребёнок. Ему уже семь месяцев, он подрос и уже умеет говорить «папа». Представляете!"
+    },
+    {
+      "id": 11,
+      "start": 136.5,
+      "end": 151.5,
+      "ref_sn": "Saka nhasi tatoenda kubasa, nhasi tamukira makuseni-seni tabuda kumba kuma six. Ma six tichienda zvedu kuKadoma uko kunonzi kuChakari.",
+      "ref_ru": "Сегодня мы поехали на работу, встали рано-рано утром, вышли из дома около шести и поехали в сторону Кадомы, в Чакари."
+    },
+    {
+      "id": 12,
+      "start": 151.5,
+      "end": 164.0,
+      "ref_sn": "Ya tanakidzwa taona zvinhu zvakasiyana-siyana, nekuona vanhu vakasiyana-siyana, ne life iri different, tikagara pasi.",
+      "ref_ru": "Да, нам понравилось, мы увидели много самого разного, разных людей — жизнь здесь другая."
+    }
+  ]
+}
