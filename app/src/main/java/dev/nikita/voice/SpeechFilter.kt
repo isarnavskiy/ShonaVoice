@@ -55,9 +55,43 @@ internal object SpeechFilter {
 
     private val letterDigitSplit = Regex("(?<=[A-Za-z])(?=\\d)")
     private val digitLetterSplit = Regex("(?<=\\d)(?=[A-Za-z])(?!st\\b|nd\\b|rd\\b|th\\b)", RegexOption.IGNORE_CASE)
-    private val gradBeforeDigit = Regex("(?i)${START}grad(?=\\s+\\d)")
+    private val gradBeforeNumber = Regex(
+        "(?i)${START}grad(?=\\s+(?:\\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)$END)"
+    )
+    private val greatInSchoolGrade = Regex(
+        "(?i)${START}(kusvika|from|ndabva|kubva)\\s+great(?=\\s+(?:[1-7]|one|two|three|four|five|six|seven)$END)"
+    )
+    private val brokenTenBeforeUnit = Regex(
+        "(?i)${START}(?:t\\s+0|1\\s+e\\s+0)(?=\\s+(?:km|kilometres?|kilometers?|komita|kilomita|metres?|meters?)$END)"
+    )
+    private val kmAfterDigit = Regex("(?i)(?<!\\d)(\\d+)\\s+(?:komita|kilomita)$END")
 
-    /** Unambiguous Zimbabwean cities, provinces, countries and institutions that NLLB misreads in lowercase. */
+    /** Full Shona simple and compound locative/associative prefixes (longest first). */
+    private const val SHONA_PREFIXES =
+        "zveku|dzeku|neku|paku|veku|weku|yeku|cheku|reku|seku|" +
+        "zvemu|dzemu|nemu|pamu|vemu|wemu|yemu|chemu|remu|" +
+        "zvekwa|dzekwa|nekwa|vekwa|wekwa|yekwa|chekwa|rekwa|" +
+        "zvoku|dzoku|noku|voku|woku|yoku|choku|roku|" +
+        "zvomu|dzomu|nomu|vomu|zvokwa|dzokwa|nokwa|vokwa|" +
+        "kuku|kwa|ku|mu|pa|ne|na|va|ve|we|ye|che|ze|re|se|zve|dze"
+
+    /** Locative forms of Chakari (0 collisions in 500k Shona corpus; bare 'chakare' means 'old' and is untouched). */
+    private val locativeChakariRegex = Regex("(?i)${START}(zveku|neku|ku|mu|pa)chakare$END")
+
+    /** Shona proclitics glued to unambiguous English Shonglish words (corpus-verified zero native collisions). */
+    private val shonglishProcliticRegex = Regex(
+        "(?i)${START}(zveku|neku|ku|mu|pa|ne|na|zve|dze|ve|we|ye|che|re)(" +
+        "life|school|grade|boarding|company|bakery|hospital|clinic|office|bank|shop|store|market|" +
+        "hotel|restaurant|station|airport|border|church|business|meeting|manager|director|doctor|" +
+        "teacher|student|engineer|mechanic|police|army|military|academy|college|university|factory|" +
+        "government|president|minister|project|contract|phone|whatsapp|internet|network|battery|" +
+        "charger|ticket|passport|visa|document|documents|family|brother|sister|problem|problems|" +
+        "different|perfect|months|years|kilometres|kilometers|minutes|hours|dollars|money|number|" +
+        "paper|water|bread|sugar|village|town|city|country|house|home|room|road|street|bridge|truck" +
+        ")$END"
+    )
+
+    /** Unambiguous Zimbabwean cities, suburbs, provinces, countries and institutions that NLLB misreads in lowercase. */
     private val shonaProperNouns = mapOf(
         "harare" to "Harare",
         "rusape" to "Rusape",
@@ -85,6 +119,39 @@ internal object SpeechFilter {
         "chipinge" to "Chipinge",
         "nyanga" to "Nyanga",
         "chiredzi" to "Chiredzi",
+        "epworth" to "Epworth",
+        "chivhu" to "Chivhu",
+        "murewa" to "Murewa",
+        "mutoko" to "Mutoko",
+        "mvuma" to "Mvuma",
+        "mvurwi" to "Mvurwi",
+        "shamva" to "Shamva",
+        "glendale" to "Glendale",
+        "mazowe" to "Mazowe",
+        "banket" to "Banket",
+        "gutu" to "Gutu",
+        "bikita" to "Bikita",
+        "zaka" to "Zaka",
+        "mwenezi" to "Mwenezi",
+        "rutenga" to "Rutenga",
+        "esigodini" to "Esigodini",
+        "filabusi" to "Filabusi",
+        "gwanda" to "Gwanda",
+        "plumtree" to "Plumtree",
+        "lupane" to "Lupane",
+        "chimanimani" to "Chimanimani",
+        "mbare" to "Mbare",
+        "highfield" to "Highfield",
+        "dzivarasekwa" to "Dzivarasekwa",
+        "borrowdale" to "Borrowdale",
+        "avondale" to "Avondale",
+        "mufakose" to "Mufakose",
+        "mabvuku" to "Mabvuku",
+        "hatcliffe" to "Hatcliffe",
+        "seke" to "Seke",
+        "zengesa" to "Zengesa",
+        "parirenyatwa" to "Parirenyatwa",
+        "mpilo" to "Mpilo",
         "mashonaland" to "Mashonaland",
         "matabeleland" to "Matabeleland",
         "manicaland" to "Manicaland",
@@ -94,6 +161,10 @@ internal object SpeechFilter {
         "rashiya" to "Russia",
         "moscow" to "Moscow",
         "moskva" to "Moscow",
+        "petersburg" to "Petersburg",
+        "ukraine" to "Ukraine",
+        "belarus" to "Belarus",
+        "kazakhstan" to "Kazakhstan",
         "africa" to "Africa",
         "afrika" to "Africa",
         "zambia" to "Zambia",
@@ -107,8 +178,27 @@ internal object SpeechFilter {
         "ethiopia" to "Ethiopia",
         "nigeria" to "Nigeria",
         "ghana" to "Ghana",
+        "angola" to "Angola",
+        "lesotho" to "Lesotho",
+        "eswatini" to "Eswatini",
+        "swaziland" to "Swaziland",
+        "congo" to "Congo",
+        "rwanda" to "Rwanda",
+        "burundi" to "Burundi",
+        "somalia" to "Somalia",
+        "sudan" to "Sudan",
+        "egypt" to "Egypt",
         "china" to "China",
         "india" to "India",
+        "japan" to "Japan",
+        "germany" to "Germany",
+        "france" to "France",
+        "britain" to "Britain",
+        "england" to "England",
+        "america" to "America",
+        "canada" to "Canada",
+        "australia" to "Australia",
+        "brazil" to "Brazil",
         "london" to "London",
         "dubai" to "Dubai",
         "johannesburg" to "Johannesburg",
@@ -118,26 +208,104 @@ internal object SpeechFilter {
         "zdf" to "ZDF",
         "zinara" to "ZINARA",
         "zesa" to "ZESA",
+        "zimra" to "ZIMRA",
+        "zimsec" to "ZIMSEC",
+        "zupco" to "ZUPCO",
+        "econet" to "Econet",
+        "netone" to "NetOne",
+        "telecel" to "Telecel",
+        "ecocash" to "EcoCash",
+        "innbucks" to "InnBucks",
+        "nssa" to "NSSA",
+        "zacc" to "ZACC",
+        "zbc" to "ZBC",
+        "whatsapp" to "WhatsApp",
     )
 
     private val shonaProperRegex = Regex(
-        "(?i)${START}(kwa|ku|mu|pa|ne|va|ve|che|ze|re|ye)?(${shonaProperNouns.keys.joinToString("|")})$END"
+        "(?i)${START}($SHONA_PREFIXES)?(${shonaProperNouns.keys.joinToString("|")})$END"
     )
 
     /**
-     * Cleans lowercase MMS output on Shona: separates glued digits (grad5 -> grade 5, 10km -> 10 km)
-     * and restores casing on Zimbabwean cities, countries and institutions (muharare -> muHarare,
-     * kwarusape -> kwaRusape) so NLLB translates them as proper nouns rather than common words.
+     * Cleans lowercase MMS output on Shona: separates glued digits (grad5 -> grade 5, 10km -> 10 km),
+     * splits Shona proclitics glued to English Shonglish words (nelife -> ne life), repairs unambiguous
+     * grade/unit slips (grad six -> grade six, t 0 km -> 10 km) and restores casing on Zimbabwean cities,
+     * countries and institutions (zvekukadoma -> zvekuKadoma, kukuopc -> kuOPC).
      */
     fun fixShona(text: String): String {
         var result = letterDigitSplit.replace(text, " ")
         result = digitLetterSplit.replace(result, " ")
-        result = gradBeforeDigit.replace(result, "grade")
+        result = gradBeforeNumber.replace(result) { "grade" }
+        result = greatInSchoolGrade.replace(result) { match -> "${match.groupValues[1]} grade" }
+        result = brokenTenBeforeUnit.replace(result) { "10" }
+        result = kmAfterDigit.replace(result) { match -> "${match.groupValues[1]} km" }
+        result = locativeChakariRegex.replace(result) { match -> "${match.groupValues[1]}Chakari" }
+        result = shonglishProcliticRegex.replace(result) { match ->
+            val word = if (match.groupValues[2].equals("whatsapp", ignoreCase = true)) "WhatsApp" else match.groupValues[2]
+            "${match.groupValues[1]} $word"
+        }
         result = shonaProperRegex.replace(result) { match ->
-            val prefix = match.groupValues[1]
+            val rawPrefix = match.groupValues[1]
+            val prefix = if (rawPrefix.equals("kuku", ignoreCase = true)) rawPrefix.take(2) else rawPrefix
             val stem = match.groupValues[2].lowercase()
             val proper = shonaProperNouns[stem] ?: match.groupValues[2]
             prefix + proper
+        }
+        return result
+    }
+
+    private data class GlossaryRule(val regex: Regex, val replacement: String, val keepPrefix: Boolean, val length: Int)
+    private val singleLatinWord = Regex("[A-Za-z][A-Za-z0-9'-]*")
+    private val glossarySplit = Regex("\\s*(?:=|->)\\s*")
+    @Volatile private var glossaryRules: List<GlossaryRule> = emptyList()
+
+    /**
+     * Loads user-defined names and replacement rules (one per line: either `Name` or `wrong = right`).
+     * Returns the number of active compiled rules.
+     */
+    fun setGlossary(raw: String): Int {
+        val compiled = mutableListOf<GlossaryRule>()
+        for (line in raw.lineSequence()) {
+            if (compiled.size >= 200) break
+            val clean = line.trim().take(200)
+            if (clean.isEmpty() || clean.startsWith("#")) continue
+            val parts = glossarySplit.split(clean, limit = 2)
+            if (parts.size == 2) {
+                val left = parts[0].trim()
+                val right = parts[1].trim()
+                if (left.isEmpty() || right.isEmpty()) continue
+                val regex = runCatching { Regex("(?iu)${START}${Regex.escape(left)}$END") }.getOrNull() ?: continue
+                compiled.add(GlossaryRule(regex, right, keepPrefix = false, length = left.length))
+            } else {
+                val term = clean
+                val keepPrefix = singleLatinWord.matches(term)
+                val regex = runCatching {
+                    if (keepPrefix) Regex("(?i)${START}($SHONA_PREFIXES)?${Regex.escape(term)}$END")
+                    else Regex("(?iu)${START}${Regex.escape(term)}$END")
+                }.getOrNull() ?: continue
+                compiled.add(GlossaryRule(regex, term, keepPrefix = keepPrefix, length = term.length))
+            }
+        }
+        compiled.sortByDescending { it.length }
+        glossaryRules = compiled
+        return compiled.size
+    }
+
+    /** Applies user glossary rules using lambda replacement so `$` or `\` in user text can never throw. */
+    fun applyGlossary(text: String): String {
+        val rules = glossaryRules
+        if (rules.isEmpty() || text.isBlank()) return text
+        var result = text
+        for (rule in rules) {
+            result = rule.regex.replace(result) { match ->
+                if (rule.keepPrefix) {
+                    val rawPrefix = match.groupValues[1]
+                    val prefix = if (rawPrefix.equals("kuku", ignoreCase = true)) rawPrefix.take(2) else rawPrefix
+                    prefix + rule.replacement
+                } else {
+                    rule.replacement
+                }
+            }
         }
         return result
     }

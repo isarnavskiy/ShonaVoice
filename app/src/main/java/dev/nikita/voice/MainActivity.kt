@@ -90,6 +90,9 @@ internal class DeviceBridge(private val activity: MainActivity) {
     /** Recognize a saved voice phrase again in the other language, after a wrong direction. */
     @JavascriptInterface fun retranscribe(id: Int, recording: String, lang: String) =
         activity.runOnUiThread { activity.retranscribe(id, recording, lang) }
+    /** User-defined names and replacement rules applied after ASR and before translation. */
+    @JavascriptInterface fun glossaryRead(): String = activity.readGlossary()
+    @JavascriptInterface fun glossarySave(text: String): Int = activity.saveGlossary(text)
 }
 
 class MainActivity : Activity() {
@@ -153,6 +156,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SpeechFilter.setGlossary(readGlossary())
         // Android 8.0 exposes dark navigation icons through View; the theme attribute arrived in 8.1.
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.O) {
             @Suppress("DEPRECATION")
@@ -524,6 +528,7 @@ class MainActivity : Activity() {
             val dst = language(to)
             models()
             val translator = translator()
+            val prepared = prepareText(text)
             val seen = mutableSetOf<String>()
             val found = JSONArray()
             fun report(variants: List<String>, note: String) {
@@ -537,10 +542,10 @@ class MainActivity : Activity() {
                     runOnUiThread { if (active === op) screen.send(op.id, "variant-result", item.toString()) }
                 }
             }
-            if (!op.cancelled) report(translator.variants(text, src, dst, false), "")
+            if (!op.cancelled) report(translator.variants(prepared, src, dst, false), "")
             // Recognized speech has no capital letter or final period; NLLB often translates a sentence better.
-            val formal = sentence(text.trim())
-            if (formal != text.trim() && !op.cancelled) report(translator.variants(formal, src, dst, false), "как предложение")
+            val formal = sentence(prepared.trim())
+            if (formal != prepared.trim() && !op.cancelled) report(translator.variants(formal, src, dst, false), "как предложение")
             JSONObject().put("count", found.length()).toString()
         }
     }
@@ -556,7 +561,7 @@ class MainActivity : Activity() {
             val via = Variants.viaEnglish(src, dst)
             val label = translatorLabel() + " · " + Variants.routeLabel(src, dst, via)
             runOnUiThread { if (active === op) screen.send(op.id, "variant", label) }
-            translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via)
+            translator.translate(prepareText(text), src, dst, beam = !fastTranslation, viaEnglish = via)
         }
     }
 
@@ -908,10 +913,39 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun fixRecognized(raw: String, lang: String): String = when (lang) {
-        "rus" -> SpeechFilter.fixRussian(raw)
-        "sna" -> SpeechFilter.fixShona(raw)
-        else -> raw
+    private fun glossaryFile(): File = File(filesDir, "glossary.txt")
+
+    internal fun readGlossary(): String = runCatching {
+        glossaryFile().takeIf { it.isFile }?.readText(Charsets.UTF_8) ?: ""
+    }.getOrDefault("")
+
+    @Synchronized
+    internal fun saveGlossary(raw: String): Int {
+        val clamped = raw.take(20_000)
+        runCatching {
+            val target = glossaryFile()
+            val tmp = File(filesDir, "glossary.txt.tmp")
+            tmp.writeText(clamped, Charsets.UTF_8)
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                tmp.renameTo(target)
+            }
+        }.onFailure { Log.w("ShonaVoice", "Glossary save failed", it) }
+        return SpeechFilter.setGlossary(clamped)
+    }
+
+    private fun prepareText(text: String): String {
+        val fixed = SpeechFilter.applyGlossary(text)
+        return if (fixed.isNotBlank() && fixed.codePointCount(0, fixed.length) <= 2000) fixed else text
+    }
+
+    private fun fixRecognized(raw: String, lang: String): String {
+        val fixed = when (lang) {
+            "rus" -> SpeechFilter.fixRussian(raw)
+            "sna" -> SpeechFilter.fixShona(raw)
+            else -> raw
+        }
+        return SpeechFilter.applyGlossary(fixed)
     }
 
     /** A recognized phrase as a sentence: capital first letter and a final period. */
@@ -926,8 +960,9 @@ class MainActivity : Activity() {
 
     /**
      * Translates a saved talk again from its audio, start to end. Unlike live translation no sound
-     * is skipped: the recording is cut into pieces of 7 to 12 seconds at the quietest moments, and
-     * only near-silent pieces are left out. The talk's journal entries are replaced when it finishes.
+     * is skipped: the recording is cut into pieces of 6 to 12 seconds at the quietest 240 ms breath
+     * pause in the voice band (>100 Hz), keeping each piece inside a single MMS window and short
+     * enough that NLLB does not truncate run-on speech.
      */
     internal fun retranslate(id: Int, recording: String, from: String) {
         val op = newOperation(id) ?: return
@@ -978,39 +1013,17 @@ class MainActivity : Activity() {
                 entries.add(entry)
                 runOnUiThread { if (active === op) screen.send(op.id, "re-phrase", entry.toString()) }
             }
-            /** Cuts the window at the middle of the quietest 240 ms breath pause between 7 and 15 seconds. */
-            fun cut(rate: Int): Int {
-                val frame = (rate / 50).coerceAtLeast(1)
-                val span = 12 * frame // 240 ms avoids cutting inside 20 ms stop-consonant closures
-                if (filled <= 7 * rate + span) return filled
-                var best = filled
-                var bestEnergy = Double.MAX_VALUE
-                var at = 7 * rate
-                while (at + span <= filled) {
-                    var mean = 0.0
-                    for (i in at until at + span) mean += window[i]
-                    mean /= span
-                    var e = 0.0
-                    for (i in at until at + span) {
-                        val d = window[i] - mean
-                        e += d * d
-                    }
-                    if (e < bestEnergy) { bestEnergy = e; best = at + span / 2 }
-                    at += frame
-                }
-                return best
-            }
             Recordings.decode(file) { block, count, rate ->
                 if (op.cancelled) return@decode false
-                if (windowRate == 0) { windowRate = rate; window = ShortArray(16 * rate) }
+                if (windowRate == 0) { windowRate = rate; window = ShortArray(13 * rate) }
                 var used = 0
                 while (used < count) {
                     val take = minOf(count - used, window.size - filled)
                     System.arraycopy(block, used, window, filled, take)
                     filled += take
                     used += take
-                    if (filled >= 15 * rate) {
-                        val at = cut(rate)
+                    if (filled >= 12 * rate) {
+                        val at = SpeechTrim.findPauseCut(window, filled, rate, minSec = 6, maxSec = 12)
                         piece(window, at, rate, consumed)
                         System.arraycopy(window, at, window, 0, filled - at)
                         filled -= at

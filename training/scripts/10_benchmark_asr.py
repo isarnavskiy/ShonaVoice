@@ -1,26 +1,24 @@
 """Сравнительный бенчмарк оффлайн-ASR моделей для шона (+ сквозной перевод через NLLB-1.3B v4) на RTX 5070.
 
 Сравнивает на реальной разговорной записи шона (с английскими вставками и шумом автомобиля):
-  1. mms                 facebook/mms-1b-all (адаптер sna) — 3 режима за 1 загрузку:
-                           - mms-raw          (сырой 16 кГц, greedy CTC)
-                           - mms-prior        (сырой 16 кГц + точный порт CtcDecoder.kt с sna.json)
-                           - mms-hp100-prior  (high-pass 100 Гц + CtcDecoder.kt)
-  2. w2v-bert-shona      badrex/w2v-bert-2.0-shona-asr (Wav2Vec2-BERT 2.0, ~72 ч шона)
-  3. whisper-small-shona Starsm91/whisper-small-shona (244M, WAXAL шона)
-  4. whisper-v3-turbo    openai/whisper-large-v3-turbo (809M) — 2 режима: language="sn" и auto
-  5. gemma4-e2b          google/gemma-4-E2B-it (4-bit NF4, аудиоэнкодер уже есть в ShonaVoice!) — 3 режима:
-                           - gemma4-e2b-asr     (аудио → шона+англ)
-                           - gemma4-e2b-s2t-en  (аудио → английский → NLLB v4 en→ru)
-                           - gemma4-e2b-s2t-ru  (аудио → русский напрямую)
-  6. gemma4-e4b          (--include-e4b) google/gemma-4-E4B-it (4-bit NF4, те же 3 режима)
+  1. mms-v2              facebook/mms-1b-all + наш дообученный адаптер sna-v2 (w=0.15 + fixShona v1.15.0)
+                         (+ опция --gtcrn: A/B-тест шумоподавителя GTCRN 523 КБ против ФВЧ 100 Гц)
+  2. mms                 базовый facebook/mms-1b-all (sna) — 4 режима (raw, prior, hp100, digits)
+  3. w2v-bert-shona      badrex/w2v-bert-2.0-shona-asr (Wav2Vec2-BERT 2.0, ~72 ч шона)
+  4. manassehzw-w2v-bert manassehzw/sna-w2v-bert-2.0-asr (Wav2Vec2-BERT 2.0, FLEURS WER 28.9%)
+  5. whisper-small-shona Starsm91/whisper-small-shona (244M, WAXAL шона)
+  6. steja-whisper       steja/whisper-small-shona (244M, FLEURS шона)
+  7. manassehzw-whisper  manassehzw/sna-whisper-asr (merged whisper-large-v3-turbo для Shona+English!)
+  8. whisper-v3-turbo    openai/whisper-large-v3-turbo (809M) — 2 режима: language="sn" и auto
+  9. omniasr-1b-v2       Meta omniASR-CTC-1B-v2 INT8 (официальный пакет sherpa-onnx, совместим с APK!)
+  10. gemma4-e2b / e4b   (опционально через --models / --include-e4b)
 
 После распознавания все шона-выходы (и эталонная расшифровка oracle-ref) переводятся локальной
 моделью NLLB-1.3B v4 (direct и pivot), считаются WER/CER, итоговый русский chrF++/BLEU, RTF и VRAM.
 
 Запуск из ~/shona-mt:
-  python scripts/10_benchmark_asr.py
-  python scripts/10_benchmark_asr.py --models mms,w2v-bert-shona,gemma4-e2b
-  python scripts/10_benchmark_asr.py --include-e4b
+  python scripts/10_benchmark_asr.py --gtcrn
+  python scripts/10_benchmark_asr.py --models mms-v2,manassehzw-whisper,omniasr-1b-v2 --gtcrn
   python scripts/10_benchmark_asr.py --audio "/path/to/any.m4a"
 """
 import argparse
@@ -32,17 +30,33 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import traceback
 import unicodedata
+import urllib.request
 from pathlib import Path
 
 import numpy as np
 
 from common import ENG, MODELS, OUT, PRETRAINED, RUS, SNA, progress_bar, silence_hf_warnings
 
-DEFAULT_MODELS = "mms,w2v-bert-shona,whisper-small-shona,whisper-v3-turbo,gemma4-e2b"
+try:
+    from asr_03_export_onnx import fix_shona
+except Exception:
+    def fix_shona(text: str) -> str:
+        return text
+
+DEFAULT_MODELS = (
+    "mms-v2,w2v-bert-shona,manassehzw-w2v-bert,"
+    "whisper-small-shona,steja-whisper,manassehzw-whisper,whisper-v3-turbo,omniasr-1b-v2"
+)
+GTCRN_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx"
+OMNIASR_V2_URL = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+    "sherpa-onnx-omnilingual-asr-1600-languages-1B-ctc-v2-int8-2026-02-05.tar.bz2"
+)
 SAMPLE_RATE = 16000
 SHONA_ALPHABET = set("abcdefghijklmnopqrstuvwxyz-'’")
 NEG_INF = float("-inf")
@@ -519,11 +533,174 @@ def run_mms(raw_chunks: list[np.ndarray], hp_chunks: list[np.ndarray], prior_pat
     }
 
 
-def run_w2v_bert_shona(hp_chunks: list[np.ndarray]) -> dict[str, dict]:
+def _sherpa_cache_dir(subdir: str) -> Path:
+    base = Path(os.environ.get("HF_HOME", str(Path.home() / ".cache" / "huggingface")))
+    d = base / "sherpa_cache" / subdir
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _download_file(url: str, dest: Path, label: str = "") -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_file() and dest.stat().st_size > 0:
+        return dest
+    part = dest.with_suffix(dest.suffix + ".part")
+    tag = label or dest.name
+    print(f"  ↓ Скачиваю {tag}...", flush=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "ShonaVoice-Bench/1.15"})
+    with urllib.request.urlopen(req, timeout=120) as resp, part.open("wb") as fout:
+        while True:
+            buf = resp.read(1024 * 1024)
+            if not buf:
+                break
+            fout.write(buf)
+    os.replace(part, dest)
+    print(f"  ✓ {tag} ({dest.stat().st_size / 1e6:.1f} МБ)", flush=True)
+    return dest
+
+
+def denoise_chunks_gtcrn(raw_chunks: list[np.ndarray]) -> list[np.ndarray]:
+    """Прогоняет 16 кГц чанки через лёгкий ONNX шумоподавитель GTCRN (~523 КБ) из sherpa-onnx."""
+    try:
+        import sherpa_onnx
+    except ImportError as e:
+        raise ImportError("Для --gtcrn установите sherpa-onnx: pip install sherpa-onnx") from e
+
+    model_path = _download_file(GTCRN_URL, _sherpa_cache_dir("gtcrn") / "gtcrn_simple.onnx", "gtcrn_simple.onnx")
+    cfg = sherpa_onnx.OfflineSpeechDenoiserConfig(
+        model=sherpa_onnx.OfflineSpeechDenoiserModelConfig(
+            gtcrn=sherpa_onnx.OfflineSpeechDenoiserGtcrnModelConfig(model=str(model_path)),
+            num_threads=4,
+            provider="cpu",
+        )
+    )
+    denoiser = sherpa_onnx.OfflineSpeechDenoiser(cfg)
+    out = []
+    for ch in raw_chunks:
+        res = denoiser(ch.astype(np.float32, copy=False), SAMPLE_RATE)
+        wav = np.asarray(res.samples, dtype=np.float32)
+        if res.sample_rate != SAMPLE_RATE:
+            from scipy.signal import resample_poly
+
+            g = math.gcd(int(res.sample_rate), SAMPLE_RATE)
+            wav = resample_poly(wav, SAMPLE_RATE // g, int(res.sample_rate) // g).astype(np.float32)
+        out.append(wav)
+    return out
+
+
+def find_mms_v2_adapter(explicit: str | None) -> Path | None:
+    if explicit:
+        p = Path(explicit).expanduser()
+        return p.resolve() if p.is_file() else None
+    candidates = [
+        Path("/mnt/e/shona-asr/models/mms-sna-v2/best/adapter.sna.safetensors"),
+        Path("/mnt/e/shona-asr/out/adapter.sna.safetensors"),
+    ]
+    for root in candidate_roots():
+        candidates.append(root / "training" / "out" / "asr-v2" / "adapter.sna.safetensors")
+        candidates.append(root / "out" / "asr-v2" / "adapter.sna.safetensors")
+    for p in candidates:
+        if p.is_file():
+            return p.resolve()
+    return None
+
+
+def _build_mms_symbols(tok):
+    vocab = tok.get_vocab()
+    vocab_size = max(vocab.values()) + 1
+    delim = getattr(tok, "word_delimiter_token", "|") or "|"
+    blank_id = tok.pad_token_id if tok.pad_token_id is not None else 0
+    special_ids = set(getattr(tok, "all_special_ids", []) or [])
+    special_ids.add(blank_id)
+    symbols = [""] * vocab_size
+    for sym, idx in vocab.items():
+        if idx < vocab_size:
+            symbols[idx] = " " if sym == delim else sym
+    delim_id = vocab.get(delim)
+    if delim_id is not None:
+        special_ids.discard(delim_id)
+    return symbols, blank_id, special_ids
+
+
+def run_mms_v2(
+    raw_chunks: list[np.ndarray],
+    hp_chunks: list[np.ndarray],
+    prior_path: Path | None,
+    adapter_path: Path | None,
+    use_gtcrn: bool = False,
+) -> dict[str, dict]:
+    """Боевой ShonaVoice v1.15.0: MMS-1B + адаптер sna-v2 (w=0.15 + digits + fixShona) и опц. A/B GTCRN."""
+    import torch
+    from safetensors.torch import load_file
+    from transformers import AutoProcessor, Wav2Vec2ForCTC
+
+    if adapter_path is None or not adapter_path.is_file():
+        raise FileNotFoundError(
+            "Не найден adapter.sna.safetensors (проверьте training/out/asr-v2/ или укажите --mms-v2-adapter)"
+        )
+
+    repo = "facebook/mms-1b-all"
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    print(f"  Загружаю {repo} + адаптер {adapter_path.name} (fp32 → {device})...", flush=True)
+    proc = AutoProcessor.from_pretrained(repo, target_lang="sna")
+    model = Wav2Vec2ForCTC.from_pretrained(repo, target_lang="sna", ignore_mismatched_sizes=True)
+    state = load_file(str(adapter_path))
+    missing, unexpected = model.load_state_dict(state, strict=False)
+    print(f"  ✓ Загружено {len(state)} тензоров sna-v2 (unexpected={len(unexpected)})", flush=True)
+    model = model.to(device).eval()
+    silence_hf_warnings(model)
+
+    symbols, blank_id, special_ids = _build_mms_symbols(proc.tokenizer)
+    prior = CharacterPrior(prior_path) if prior_path else None
+
+    def infer_and_decode(chunks: list[np.ndarray]) -> tuple[list[str], float]:
+        t0 = time.perf_counter()
+        texts = []
+        for ch in chunks:
+            inputs = proc(ch, sampling_rate=SAMPLE_RATE, return_tensors="pt")
+            inputs = {k: v.to(device) for k, v in inputs.items()}
+            with torch.inference_mode():
+                logits = model(**inputs).logits[0]
+                lp = torch.log_softmax(logits.float(), dim=-1).cpu().numpy()
+            decoded = ctc_beam_decode(
+                lp, symbols, blank_id, special_ids, prior=prior, weight=0.15 if prior else 0.0, allow_digits=True
+            )
+            texts.append(fix_shona(decoded))
+        return texts, time.perf_counter() - t0
+
+    v2_texts, t_v2 = infer_and_decode(hp_chunks)
+    out = {
+        "mms-v2": {
+            "repo": f"{repo}+{adapter_path.name}",
+            "kind": "asr",
+            "texts": v2_texts,
+            "compute_s": round(t_v2, 2),
+            "vram_mb": peak_vram_mb(),
+        }
+    }
+
+    if use_gtcrn:
+        print("  >>> Прогоняю GTCRN-шумоподавитель + MMS-v2 (A/B против ФВЧ 100 Гц)...", flush=True)
+        t_dn = time.perf_counter()
+        gtcrn_chunks = denoise_chunks_gtcrn(raw_chunks)
+        dn_s = time.perf_counter() - t_dn
+        gt_texts, t_gt = infer_and_decode(gtcrn_chunks)
+        out["mms-v2-gtcrn"] = {
+            "repo": f"gtcrn+{repo}+{adapter_path.name}",
+            "kind": "asr",
+            "texts": gt_texts,
+            "compute_s": round(dn_s + t_gt, 2),
+            "vram_mb": peak_vram_mb(),
+        }
+
+    del model, proc
+    return out
+
+
+def _run_w2v_bert(repo: str, key: str, hp_chunks: list[np.ndarray]) -> dict[str, dict]:
     import torch
     from transformers import Wav2Vec2BertForCTC, Wav2Vec2BertProcessor
 
-    repo = "badrex/w2v-bert-2.0-shona-asr"
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"  Загружаю {repo} (fp32 → {device})...", flush=True)
     proc = Wav2Vec2BertProcessor.from_pretrained(repo)
@@ -538,13 +715,21 @@ def run_w2v_bert_shona(hp_chunks: list[np.ndarray]) -> dict[str, dict]:
         with torch.inference_mode():
             logits = model(**inputs).logits
         ids = torch.argmax(logits, dim=-1)[0]
-        texts.append(proc.decode(ids).strip())
+        texts.append(fix_shona(proc.decode(ids).strip()))
     elapsed = time.perf_counter() - t0
     vram = peak_vram_mb()
     del model, proc
     return {
-        "w2v-bert-shona": {"repo": repo, "kind": "asr", "texts": texts, "compute_s": round(elapsed, 2), "vram_mb": vram},
+        key: {"repo": repo, "kind": "asr", "texts": texts, "compute_s": round(elapsed, 2), "vram_mb": vram},
     }
+
+
+def run_w2v_bert_shona(hp_chunks: list[np.ndarray]) -> dict[str, dict]:
+    return _run_w2v_bert("badrex/w2v-bert-2.0-shona-asr", "w2v-bert-shona", hp_chunks)
+
+
+def run_manassehzw_w2v_bert(hp_chunks: list[np.ndarray]) -> dict[str, dict]:
+    return _run_w2v_bert("manassehzw/sna-w2v-bert-2.0-asr", "manassehzw-w2v-bert", hp_chunks)
 
 
 def _whisper_transcribe(model, proc, chunks: list[np.ndarray], device: str, dtype, language: str | None) -> tuple[list[str], float]:
@@ -569,11 +754,10 @@ def _whisper_transcribe(model, proc, chunks: list[np.ndarray], device: str, dtyp
     return texts, time.perf_counter() - t0
 
 
-def run_whisper_small_shona(hp_chunks: list[np.ndarray]) -> dict[str, dict]:
+def _run_whisper_model(repo: str, key: str, hp_chunks: list[np.ndarray], language: str | None) -> dict[str, dict]:
     import torch
     from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
-    repo = "Starsm91/whisper-small-shona"
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
     print(f"  Загружаю {repo} ({dtype} → {device})...", flush=True)
@@ -581,11 +765,68 @@ def run_whisper_small_shona(hp_chunks: list[np.ndarray]) -> dict[str, dict]:
     model = AutoModelForSpeechSeq2Seq.from_pretrained(repo, dtype=dtype, low_cpu_mem_usage=True).to(device).eval()
     silence_hf_warnings(model)
 
-    texts, elapsed = _whisper_transcribe(model, proc, hp_chunks, device, dtype, language="shona")
+    texts, elapsed = _whisper_transcribe(model, proc, hp_chunks, device, dtype, language=language)
     vram = peak_vram_mb()
     del model, proc
     return {
-        "whisper-small-shona": {"repo": repo, "kind": "asr", "texts": texts, "compute_s": round(elapsed, 2), "vram_mb": vram},
+        key: {"repo": repo, "kind": "asr", "texts": texts, "compute_s": round(elapsed, 2), "vram_mb": vram},
+    }
+
+
+def run_whisper_small_shona(hp_chunks: list[np.ndarray]) -> dict[str, dict]:
+    return _run_whisper_model("Starsm91/whisper-small-shona", "whisper-small-shona", hp_chunks, language="shona")
+
+
+def run_steja_whisper(hp_chunks: list[np.ndarray]) -> dict[str, dict]:
+    return _run_whisper_model("steja/whisper-small-shona", "steja-whisper", hp_chunks, language="shona")
+
+
+def run_manassehzw_whisper(hp_chunks: list[np.ndarray]) -> dict[str, dict]:
+    return _run_whisper_model("manassehzw/sna-whisper-asr", "manassehzw-whisper", hp_chunks, language=None)
+
+
+def run_omniasr_1b_v2(hp_chunks: list[np.ndarray]) -> dict[str, dict]:
+    """Meta omniASR-CTC-1B-v2 INT8 через sherpa-onnx (идентично OfflineOmnilingualAsrCtcModelConfig в APK)."""
+    try:
+        import sherpa_onnx
+    except ImportError as e:
+        raise ImportError("Для omniasr-1b-v2 установите sherpa-onnx: pip install sherpa-onnx") from e
+
+    cache_dir = _sherpa_cache_dir("omniasr-1b-v2")
+    model_files = list(cache_dir.rglob("model.int8.onnx"))
+    token_files = list(cache_dir.rglob("tokens.txt"))
+    if not model_files or not token_files:
+        archive = _download_file(OMNIASR_V2_URL, cache_dir / "omniasr-1b-v2-int8.tar.bz2", "omniASR-CTC-1B-v2 INT8")
+        print(f"  Распаковываю {archive.name}...", flush=True)
+        with tarfile.open(archive, "r:bz2") as tf:
+            tf.extractall(cache_dir)
+        model_files = list(cache_dir.rglob("model.int8.onnx"))
+        token_files = list(cache_dir.rglob("tokens.txt"))
+    if not model_files or not token_files:
+        raise FileNotFoundError(f"В архиве {cache_dir} не найдены model.int8.onnx и tokens.txt")
+
+    recognizer = sherpa_onnx.OfflineRecognizer.from_omnilingual_asr_ctc(
+        model=str(model_files[0]),
+        tokens=str(token_files[0]),
+        num_threads=4,
+        provider="cpu",
+    )
+    texts = []
+    t0 = time.perf_counter()
+    for ch in hp_chunks:
+        stream = recognizer.create_stream()
+        stream.accept_waveform(SAMPLE_RATE, ch.astype(np.float32, copy=False))
+        recognizer.decode_stream(stream)
+        texts.append(fix_shona((stream.result.text or "").strip()))
+    elapsed = time.perf_counter() - t0
+    return {
+        "omniasr-1b-v2": {
+            "repo": "sherpa-onnx/omniASR-CTC-1B-v2-int8",
+            "kind": "asr",
+            "texts": texts,
+            "compute_s": round(elapsed, 2),
+            "vram_mb": 0.0,
+        }
     }
 
 
@@ -952,6 +1193,8 @@ def main():
     parser.add_argument("--prior", default=None, help="Путь к app/src/main/resources/asr_language/sna.json")
     parser.add_argument("--nllb-dir", default=None, help="Путь к локальной NLLB v4 для сквозного перевода")
     parser.add_argument("--models", default=DEFAULT_MODELS, help="Список кандидатов через запятую")
+    parser.add_argument("--mms-v2-adapter", default=None, help="Путь к adapter.sna.safetensors (для mms-v2)")
+    parser.add_argument("--gtcrn", action="store_true", help="Добавить A/B-тест шумоподавителя GTCRN (mms-v2-gtcrn)")
     parser.add_argument("--include-e4b", action="store_true", help="Добавить google/gemma-4-E4B-it (4-bit)")
     parser.add_argument("--keep-cache", action="store_true", help="Не удалять скачанный кеш HF после замера")
     parser.add_argument("--skip-nllb", action="store_true", help="Пропустить стадию сквозного перевода NLLB")
@@ -1006,11 +1249,20 @@ def main():
             "vram_mb": 0.0,
         }
 
+    mms_v2_adapter = find_mms_v2_adapter(args.mms_v2_adapter)
     runner_map = {
+        "mms-v2": (
+            "facebook/mms-1b-all+sna-v2",
+            lambda: run_mms_v2(raw_chunks, hp_chunks, prior_path, mms_v2_adapter, use_gtcrn=args.gtcrn),
+        ),
         "mms": ("facebook/mms-1b-all", lambda: run_mms(raw_chunks, hp_chunks, prior_path)),
         "w2v-bert-shona": ("badrex/w2v-bert-2.0-shona-asr", lambda: run_w2v_bert_shona(hp_chunks)),
+        "manassehzw-w2v-bert": ("manassehzw/sna-w2v-bert-2.0-asr", lambda: run_manassehzw_w2v_bert(hp_chunks)),
         "whisper-small-shona": ("Starsm91/whisper-small-shona", lambda: run_whisper_small_shona(hp_chunks)),
+        "steja-whisper": ("steja/whisper-small-shona", lambda: run_steja_whisper(hp_chunks)),
+        "manassehzw-whisper": ("manassehzw/sna-whisper-asr", lambda: run_manassehzw_whisper(hp_chunks)),
         "whisper-v3-turbo": ("openai/whisper-large-v3-turbo", lambda: run_whisper_v3_turbo(hp_chunks)),
+        "omniasr-1b-v2": ("sherpa-onnx/omniASR-CTC-1B-v2-int8", lambda: run_omniasr_1b_v2(hp_chunks)),
         "gemma4-e2b": ("google/gemma-4-E2B-it", lambda: run_gemma4_audio("google/gemma-4-E2B-it", "gemma4-e2b", hp_chunks)),
         "gemma4-e4b": ("google/gemma-4-E4B-it", lambda: run_gemma4_audio("google/gemma-4-E4B-it", "gemma4-e4b", hp_chunks)),
     }

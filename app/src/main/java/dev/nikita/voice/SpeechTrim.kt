@@ -97,4 +97,57 @@ internal object SpeechTrim {
         if (audio.size - (endSample - startSample) < MIN_GAIN_FRAMES * FRAME) return audio
         return audio.copyOfRange(startSample, endSample)
     }
+
+    /**
+     * Finds the middle of the quietest 240 ms breath pause between [minSec] and [maxSec] seconds
+     * after stripping low-frequency rumble (<100 Hz), so car engine or wind noise does not hide
+     * real speech pauses when slicing long recordings.
+     */
+    fun findPauseCut(pcm: ShortArray, count: Int, rate: Int, minSec: Int = 6, maxSec: Int = 12): Int {
+        val frame = (rate / 50).coerceAtLeast(1)
+        val span = 12 * frame // 240 ms avoids cutting inside 20 ms stop-consonant closures
+        val limit = minOf(count, maxSec * rate)
+        val minPos = minSec * rate
+        if (limit <= minPos + span) return limit
+
+        // Warm up the 100 Hz Butterworth high-pass biquad 0.5 s before [minPos] so transients settle.
+        val warmStart = maxOf(0, minPos - rate / 2)
+        val n = limit - warmStart
+        var mean = 0.0
+        for (i in warmStart until limit) mean += pcm[i]
+        mean /= n
+
+        val w0 = 2.0 * PI * 100.0 / rate
+        val cosW0 = cos(w0)
+        val alpha = sin(w0) / (2.0 * 0.7071067811865476)
+        val a0 = 1.0 + alpha
+        val b0 = ((1.0 + cosW0) / 2.0) / a0
+        val b1 = (-(1.0 + cosW0)) / a0
+        val b2 = ((1.0 + cosW0) / 2.0) / a0
+        val a1 = (-2.0 * cosW0) / a0
+        val a2 = (1.0 - alpha) / a0
+
+        val prefixEnergy = DoubleArray(n + 1)
+        var x1 = 0.0; var x2 = 0.0; var y1 = 0.0; var y2 = 0.0
+        for (i in 0 until n) {
+            val x0 = (pcm[warmStart + i] - mean) / 32768.0
+            val y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            prefixEnergy[i + 1] = prefixEnergy[i] + y0 * y0
+            x2 = x1; x1 = x0; y2 = y1; y1 = y0
+        }
+
+        var best = limit
+        var bestEnergy = Double.MAX_VALUE
+        var at = minPos
+        while (at + span <= limit) {
+            val rel = at - warmStart
+            val e = prefixEnergy[rel + span] - prefixEnergy[rel]
+            if (e < bestEnergy) {
+                bestEnergy = e
+                best = at + span / 2
+            }
+            at += frame
+        }
+        return best
+    }
 }

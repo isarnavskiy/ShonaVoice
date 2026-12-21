@@ -2,6 +2,7 @@ package dev.nikita.voice
 
 import org.json.JSONObject
 import java.nio.FloatBuffer
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.ln1p
@@ -9,6 +10,9 @@ import kotlin.math.ln1p
 /** Prefix search for the single-character MMS vocabularies. Log scores include the language prior. */
 internal object CtcDecoder {
     private val impossible = Double.NEGATIVE_INFINITY
+    private val priors = ConcurrentHashMap<String, CharacterPrior>()
+    private const val MAX_SCORE_CACHE = 65_536
+
     private data class Ending(var blank: Double, var character: Double) {
         fun total() = logAdd(blank, character)
     }
@@ -20,29 +24,40 @@ internal object CtcDecoder {
     }
 
     private class CharacterPrior(language: String) {
-        private val counts: JSONObject
+        private val counts: HashMap<String, Int>
         private val denominator: Double
-        private val scores = HashMap<String, Double>()
+        private val scores = ConcurrentHashMap<String, Double>()
 
         init {
             val stream = requireNotNull(CtcDecoder::class.java.getResourceAsStream("/asr_language/$language.json")) {
                 "Отсутствует словарь распознавания $language."
             }
-            counts = stream.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
-            denominator = 1.0 + counts.keys().asSequence().filter { it.length == 1 }
-                .sumOf { counts.getInt(it) + 1 }
+            val json = stream.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
+            val map = HashMap<String, Int>(json.length() * 2)
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                map[key] = json.getInt(key)
+            }
+            counts = map
+            denominator = 1.0 + counts.entries.asSequence().filter { it.key.length == 1 }
+                .sumOf { it.value + 1 }
         }
 
-        fun score(context: String): Double = scores.getOrPut(context) {
-            var probability = (counts.optInt(context.takeLast(1), 0) + 1) / denominator
+        fun score(context: String): Double {
+            scores[context]?.let { return it }
+            var probability = ((counts[context.takeLast(1)] ?: 0) + 1) / denominator
             for (length in 2..context.length) {
                 val gram = context.takeLast(length)
-                val prefixCount = counts.optInt(gram.dropLast(1), 0)
+                val prefixCount = counts[gram.dropLast(1)] ?: 0
                 if (prefixCount > 0) {
-                    probability = (counts.optInt(gram, 0) + 12 * probability) / (prefixCount + 12)
+                    probability = ((counts[gram] ?: 0) + 12 * probability) / (prefixCount + 12)
                 }
             }
-            ln(probability) + 2.0
+            val value = ln(probability) + 2.0
+            if (scores.size >= MAX_SCORE_CACHE) scores.clear()
+            scores[context] = value
+            return value
         }
     }
 
@@ -57,7 +72,7 @@ internal object CtcDecoder {
         val special = meta.getJSONArray("special_ids")
         val skip = (0 until special.length()).map { special.getInt(it) }.toSet()
         val blankId = meta.getInt("blank_id")
-        val prior = if (weight > 0) CharacterPrior(language) else null
+        val prior = if (weight > 0) priors.computeIfAbsent(language) { CharacterPrior(it) } else null
         // The adapters also emit letters of other scripts, which turned noise and the app's own
         // Shona voice into mixed Latin-Cyrillic words. Only the language's own alphabet is decoded.
         val alphabet = if (language == "rus") RUSSIAN else SHONA

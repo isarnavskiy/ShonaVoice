@@ -81,8 +81,17 @@ SHONA_ALPHABET = set("abcdefghijklmnopqrstuvwxyz0123456789-'’")
 
 
 # ---------------------------------------------------------------------------
-# Точный порт SpeechFilter.fixShona из app/src/main/java/dev/nikita/voice/SpeechFilter.kt
+# Точный порт SpeechFilter.fixShona из app/src/main/java/dev/nikita/voice/SpeechFilter.kt (v1.15.0)
 # ---------------------------------------------------------------------------
+
+_SHONA_PREFIXES = (
+    "zveku|dzeku|neku|paku|veku|weku|yeku|cheku|reku|seku|"
+    "zvemu|dzemu|nemu|pamu|vemu|wemu|yemu|chemu|remu|"
+    "zvekwa|dzekwa|nekwa|vekwa|wekwa|yekwa|chekwa|rekwa|"
+    "zvoku|dzoku|noku|voku|woku|yoku|choku|roku|"
+    "zvomu|dzomu|nomu|vomu|zvokwa|dzokwa|nokwa|vokwa|"
+    "kuku|kwa|ku|mu|pa|ne|na|va|ve|we|ye|che|ze|re|se|zve|dze"
+)
 
 _SHONA_PROPER_NOUNS = {
     "harare": "Harare",
@@ -111,6 +120,39 @@ _SHONA_PROPER_NOUNS = {
     "chipinge": "Chipinge",
     "nyanga": "Nyanga",
     "chiredzi": "Chiredzi",
+    "epworth": "Epworth",
+    "chivhu": "Chivhu",
+    "murewa": "Murewa",
+    "mutoko": "Mutoko",
+    "mvuma": "Mvuma",
+    "mvurwi": "Mvurwi",
+    "shamva": "Shamva",
+    "glendale": "Glendale",
+    "mazowe": "Mazowe",
+    "banket": "Banket",
+    "gutu": "Gutu",
+    "bikita": "Bikita",
+    "zaka": "Zaka",
+    "mwenezi": "Mwenezi",
+    "rutenga": "Rutenga",
+    "esigodini": "Esigodini",
+    "filabusi": "Filabusi",
+    "gwanda": "Gwanda",
+    "plumtree": "Plumtree",
+    "lupane": "Lupane",
+    "chimanimani": "Chimanimani",
+    "mbare": "Mbare",
+    "highfield": "Highfield",
+    "dzivarasekwa": "Dzivarasekwa",
+    "borrowdale": "Borrowdale",
+    "avondale": "Avondale",
+    "mufakose": "Mufakose",
+    "mabvuku": "Mabvuku",
+    "hatcliffe": "Hatcliffe",
+    "seke": "Seke",
+    "zengesa": "Zengesa",
+    "parirenyatwa": "Parirenyatwa",
+    "mpilo": "Mpilo",
     "mashonaland": "Mashonaland",
     "matabeleland": "Matabeleland",
     "manicaland": "Manicaland",
@@ -120,6 +162,10 @@ _SHONA_PROPER_NOUNS = {
     "rashiya": "Russia",
     "moscow": "Moscow",
     "moskva": "Moscow",
+    "petersburg": "Petersburg",
+    "ukraine": "Ukraine",
+    "belarus": "Belarus",
+    "kazakhstan": "Kazakhstan",
     "africa": "Africa",
     "afrika": "Africa",
     "zambia": "Zambia",
@@ -133,8 +179,27 @@ _SHONA_PROPER_NOUNS = {
     "ethiopia": "Ethiopia",
     "nigeria": "Nigeria",
     "ghana": "Ghana",
+    "angola": "Angola",
+    "lesotho": "Lesotho",
+    "eswatini": "Eswatini",
+    "swaziland": "Swaziland",
+    "congo": "Congo",
+    "rwanda": "Rwanda",
+    "burundi": "Burundi",
+    "somalia": "Somalia",
+    "sudan": "Sudan",
+    "egypt": "Egypt",
     "china": "China",
     "india": "India",
+    "japan": "Japan",
+    "germany": "Germany",
+    "france": "France",
+    "britain": "Britain",
+    "england": "England",
+    "america": "America",
+    "canada": "Canada",
+    "australia": "Australia",
+    "brazil": "Brazil",
     "london": "London",
     "dubai": "Dubai",
     "johannesburg": "Johannesburg",
@@ -144,27 +209,75 @@ _SHONA_PROPER_NOUNS = {
     "zdf": "ZDF",
     "zinara": "ZINARA",
     "zesa": "ZESA",
+    "zimra": "ZIMRA",
+    "zimsec": "ZIMSEC",
+    "zupco": "ZUPCO",
+    "econet": "Econet",
+    "netone": "NetOne",
+    "telecel": "Telecel",
+    "ecocash": "EcoCash",
+    "innbucks": "InnBucks",
+    "nssa": "NSSA",
+    "zacc": "ZACC",
+    "zbc": "ZBC",
+    "whatsapp": "WhatsApp",
 }
 
+_LETTER_START = r"(?<![A-Za-zА-Яа-яЁё])"
+_LETTER_END = r"(?![A-Za-zА-Яа-яЁё])"
 _LETTER_DIGIT_SPLIT = re.compile(r"(?<=[A-Za-z])(?=\d)")
 _DIGIT_LETTER_SPLIT = re.compile(r"(?<=\d)(?=[A-Za-z])(?!st\b|nd\b|rd\b|th\b)", re.IGNORECASE)
-_GRAD_BEFORE_DIGIT = re.compile(r"(?<![A-Za-zА-Яа-яЁё])grad(?=\s+\d)", re.IGNORECASE)
+_GRAD_BEFORE_NUMBER = re.compile(
+    rf"{_LETTER_START}grad(?=\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve){_LETTER_END})",
+    re.IGNORECASE,
+)
+_GREAT_IN_SCHOOL_GRADE = re.compile(
+    rf"{_LETTER_START}(kusvika|from|ndabva|kubva)\s+great(?=\s+(?:[1-7]|one|two|three|four|five|six|seven){_LETTER_END})",
+    re.IGNORECASE,
+)
+_BROKEN_TEN_BEFORE_UNIT = re.compile(
+    rf"{_LETTER_START}(?:t\s+0|1\s+e\s+0)(?=\s+(?:km|kilometres?|kilometers?|komita|kilomita|metres?|meters?){_LETTER_END})",
+    re.IGNORECASE,
+)
+_KM_AFTER_DIGIT = re.compile(rf"(?<!\d)(\d+)\s+(?:komita|kilomita){_LETTER_END}", re.IGNORECASE)
+_LOCATIVE_CHAKARI_RE = re.compile(rf"{_LETTER_START}(zveku|neku|ku|mu|pa)chakare{_LETTER_END}", re.IGNORECASE)
+_SHONGLISH_PROCLITIC_RE = re.compile(
+    rf"{_LETTER_START}(zveku|neku|ku|mu|pa|ne|na|zve|dze|ve|we|ye|che|re)("
+    r"life|school|grade|boarding|company|bakery|hospital|clinic|office|bank|shop|store|market|"
+    r"hotel|restaurant|station|airport|border|church|business|meeting|manager|director|doctor|"
+    r"teacher|student|engineer|mechanic|police|army|military|academy|college|university|factory|"
+    r"government|president|minister|project|contract|phone|whatsapp|internet|network|battery|"
+    r"charger|ticket|passport|visa|document|documents|family|brother|sister|problem|problems|"
+    r"different|perfect|months|years|kilometres|kilometers|minutes|hours|dollars|money|number|"
+    r"paper|water|bread|sugar|village|town|city|country|house|home|room|road|street|bridge|truck"
+    rf"){_LETTER_END}",
+    re.IGNORECASE,
+)
 _SHONA_PROPER_RE = re.compile(
-    r"(?<![A-Za-zА-Яа-яЁё])(kwa|ku|mu|pa|ne|va|ve|che|ze|re|ye)?("
+    rf"{_LETTER_START}({_SHONA_PREFIXES})?("
     + "|".join(_SHONA_PROPER_NOUNS.keys())
-    + r")(?![A-Za-zА-Яа-яЁё])",
+    + rf"){_LETTER_END}",
     re.IGNORECASE,
 )
 
 
 def fix_shona(text: str) -> str:
-    """Точный порт SpeechFilter.fixShona() из Android-приложения ShonaVoice v1.12.1."""
+    """Точный порт SpeechFilter.fixShona() из Android-приложения ShonaVoice v1.15.0."""
     result = _LETTER_DIGIT_SPLIT.sub(" ", text)
     result = _DIGIT_LETTER_SPLIT.sub(" ", result)
-    result = _GRAD_BEFORE_DIGIT.sub("grade", result)
+    result = _GRAD_BEFORE_NUMBER.sub("grade", result)
+    result = _GREAT_IN_SCHOOL_GRADE.sub(lambda m: f"{m.group(1)} grade", result)
+    result = _BROKEN_TEN_BEFORE_UNIT.sub("10", result)
+    result = _KM_AFTER_DIGIT.sub(lambda m: f"{m.group(1)} km", result)
+    result = _LOCATIVE_CHAKARI_RE.sub(lambda m: f"{m.group(1)}Chakari", result)
+    result = _SHONGLISH_PROCLITIC_RE.sub(
+        lambda m: f"{m.group(1)} {'WhatsApp' if m.group(2).lower() == 'whatsapp' else m.group(2)}",
+        result,
+    )
 
     def _repl(m: re.Match) -> str:
-        prefix = m.group(1) or ""
+        raw_prefix = m.group(1) or ""
+        prefix = raw_prefix[:2] if raw_prefix.lower() == "kuku" else raw_prefix
         stem = m.group(2).lower()
         return prefix + _SHONA_PROPER_NOUNS.get(stem, m.group(2))
 

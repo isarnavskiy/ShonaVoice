@@ -340,6 +340,13 @@ if (!Promise.prototype.finally) {
       if (typeof native.setFastTranslation === 'function') native.setFastTranslation(!!enabled);
       recentTranslations.clear();
     },
+    glossaryRead() {
+      return typeof native.glossaryRead === 'function' ? native.glossaryRead() : '';
+    },
+    glossarySave(text) {
+      recentTranslations.clear();
+      return typeof native.glossarySave === 'function' ? native.glossarySave(text || '') : 0;
+    },
     receive(event) {
       if (event.type === 'downloads') {
         try {
