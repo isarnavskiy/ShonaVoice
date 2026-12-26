@@ -36,6 +36,7 @@ VENV_EXPORT="${VENV_EXPORT:-$HOME/venvs/export}"
 ASR_WORK_DIR="${ASR_WORK_DIR:-/mnt/e/shona-asr}"
 MAX_CLIPS=5000
 THREADS=8
+BATCH_SIZE=16
 OMNI_REPEAT=3
 CONCAT_SHARE=0.15
 EVAL_STEPS=1000
@@ -48,6 +49,7 @@ while [ $# -gt 0 ]; do
     --fresh) FRESH=1; shift ;;
     --max-clips) MAX_CLIPS="$2"; shift 2 ;;
     --threads) THREADS="$2"; shift 2 ;;
+    --batch-size) BATCH_SIZE="$2"; shift 2 ;;
     --omni-repeat) OMNI_REPEAT="$2"; shift 2 ;;
     --concat-share) CONCAT_SHARE="$2"; shift 2 ;;
     --skip-export) SKIP_EXPORT=1; shift ;;
@@ -106,6 +108,7 @@ else
     --manifest "$ASR_WORK_DIR/data/manifests/train.jsonl" \
     --max-clips "$MAX_CLIPS" \
     --threads "$THREADS" \
+    --batch-size "$BATCH_SIZE" \
     --out "$OMNI_TSV"
 fi
 
@@ -186,21 +189,33 @@ else
 fi
 
 stage 9 9 100 "Копирование артефактов v5 в репозиторий ShonaVoice"
+sync_v5_outputs() {
+  local dest_training="$1"
+  [ -n "$dest_training" ] && [ -d "$dest_training" ] || return 0
+  [ "$(realpath .)" != "$(realpath "$dest_training")" ] || return 0
+  echo "Копирую $MODEL_NAME и отчёты в $dest_training/out/ ..."
+  mkdir -p "$dest_training/out/omniasr-eval"
+  if [ -d "out/$MODEL_NAME" ]; then
+    rm -rf "$dest_training/out/$MODEL_NAME"
+    cp -r "out/$MODEL_NAME" "$dest_training/out/"
+  fi
+  cp -f out/eval-lora-v5*.json "out/compare-$MODEL_NAME.txt" "$dest_training/out/" 2>/dev/null || true
+  cp -f "$ASR_WORK_DIR/out"/omniasr-eval-* "$dest_training/out/omniasr-eval/" 2>/dev/null || true
+}
+
 SRC_TRAINING=""
 if [ -f .source_training_dir ]; then
   SRC_TRAINING="$(cat .source_training_dir)"
 elif [ -d "ShonaVoice/training" ]; then
   SRC_TRAINING="$(realpath ShonaVoice/training)"
 fi
+sync_v5_outputs "$SRC_TRAINING"
 
-if [ -n "$SRC_TRAINING" ] && [ -d "$SRC_TRAINING" ] && [ "$(realpath .)" != "$(realpath "$SRC_TRAINING")" ]; then
-  echo "Копирую $MODEL_NAME и отчёты в $SRC_TRAINING/out/ ..."
-  mkdir -p "$SRC_TRAINING/out"
-  if [ -d "out/$MODEL_NAME" ]; then
-    rm -rf "$SRC_TRAINING/out/$MODEL_NAME"
-    cp -r "out/$MODEL_NAME" "$SRC_TRAINING/out/"
+WIN_TRAINING="/mnt/f/Projects/02 Личное/08 Переводчик Шона/training"
+if [ -d "$WIN_TRAINING" ]; then
+  if [ -z "$SRC_TRAINING" ] || [ "$(realpath "$WIN_TRAINING")" != "$(realpath "$SRC_TRAINING")" ]; then
+    sync_v5_outputs "$WIN_TRAINING"
   fi
-  cp -f out/eval-lora-v5*.json "out/compare-$MODEL_NAME.txt" "$SRC_TRAINING/out/" 2>/dev/null || true
 fi
 
 echo

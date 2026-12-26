@@ -197,9 +197,11 @@ def load_jsonl_map(path: Path, key_field: str) -> dict[str, dict]:
 def batched_translate(model, tok, texts: list[str], src_lang: str, tgt_lang: str, batch_size: int, beams: int, label: str) -> list[str]:
     if not texts:
         return []
-    order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+    order = sorted((i for i in range(len(texts)) if (texts[i] or "").strip()), key=lambda i: len(texts[i]))
     result = [""] * len(texts)
     total = len(order)
+    if total == 0:
+        return result
     done = 0
     t0 = time.perf_counter()
     for b_idx, start in enumerate(range(0, total, batch_size)):
@@ -227,7 +229,7 @@ def main():
     parser.add_argument("--aug-prob", type=float, default=0.5, help="Доля клипов с шумовой/темповой аугментацией")
     parser.add_argument("--max-cer", type=float, default=45.0, help="Макс. допустимый CER клипа (%)")
     parser.add_argument("--nllb-dir", default=None, help="Путь к локальной NLLB-1.3B v4")
-    parser.add_argument("--batch-size", type=int, default=32, help="Батч для GPU-перевода NLLB v4")
+    parser.add_argument("--batch-size", type=int, default=16, help="Батч для GPU-перевода NLLB v4")
     parser.add_argument("--beams", type=int, default=3)
     parser.add_argument("--cache", type=Path, default=OUT / "omniasr_synth_cache.jsonl")
     parser.add_argument("--ru-cache", type=Path, default=OUT / "omniasr_ru_cache.jsonl")
@@ -342,13 +344,15 @@ def main():
     )
 
     if missing_refs:
+        import torch
+
         bench_mod = _load_bench10()
         model, tok, used_path = bench_mod.load_nllb_v4(args.nllb_dir)
         if model is None:
             raise SystemExit("Не найдена локальная модель NLLB-1.3B v4 (укажите --nllb-dir).")
         print(f"  Учитель NLLB: {used_path}", flush=True)
-        # Сохраняем кусками по 500 строк, чтобы этап был возобновляемым
-        chunk_sz = 500
+        # Сохраняем кусками по 200 строк, чтобы этап был возобновляемым и не перегружал VRAM/WDDM
+        chunk_sz = 200
         args.ru_cache.parent.mkdir(parents=True, exist_ok=True)
         for offset in range(0, len(missing_refs), chunk_sz):
             part = missing_refs[offset : offset + chunk_sz]
@@ -364,6 +368,8 @@ def main():
                     ru_cache[ref] = item
                     fout.write(json.dumps(item, ensure_ascii=False) + "\n")
                 fout.flush()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
         del model, tok
         bench_mod.cleanup_gpu()
 
