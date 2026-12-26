@@ -3,6 +3,7 @@ package dev.nikita.voice
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
+import com.k2fsa.sherpa.onnx.OfflineOmnilingualAsrCtcModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
@@ -16,8 +17,9 @@ import java.io.File
 
 /**
  * Downloaded models that run through sherpa-onnx: Piper voices for Russian, which need espeak-ng
- * phonemes, and GigaAM recognition of Russian speech. sherpa-onnx links its own ONNX Runtime statically,
- * so it does not interfere with the runtime of the built-in models.
+ * phonemes, GigaAM recognition of Russian speech, and Meta OmniASR 1B v2 recognition of Shona speech.
+ * sherpa-onnx links its own ONNX Runtime statically, so it does not interfere with the runtime of
+ * the built-in models.
  *
  * Called only on the serial inference worker. One voice and one recognizer stay loaded.
  */
@@ -103,6 +105,60 @@ internal object SherpaModels {
     }
 
     fun warmGigaAm(model: File): Boolean = runCatching { asr(model); true }.getOrDefault(false)
+
+    @Synchronized
+    private fun omniAsr(model: File): OfflineRecognizer {
+        val key = "omni:" + model.path
+        recognizer?.takeIf { it.first == key }?.let { return it.second }
+        recognizer?.second?.release()
+        recognizer = null
+        // Evict built-in MMS-1B (~1 GB) before loading OmniASR (~1 GB) so both never coexist in RAM.
+        ModelCache.evict { it.contains("/asr/") }
+        val tokens = File(model.parentFile, "tokens.txt")
+        check(model.isFile && tokens.isFile) { "OmniASR скачан не полностью. Откройте настройки и нажмите «Скачать модели»." }
+        val config = OfflineRecognizerConfig(
+            featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+            modelConfig = OfflineModelConfig(
+                omnilingual = OfflineOmnilingualAsrCtcModelConfig(model = model.path),
+                tokens = tokens.path,
+                numThreads = ModelCache.threads(),
+            ),
+        )
+        return OfflineRecognizer(config = config).also { recognizer = key to it }
+    }
+
+    /**
+     * Recognize 16 kHz mono Shona speech with Meta OmniASR 1B v2 (INT8 CTC).
+     * Optionally applies the 100 Hz high-pass rumble filter, trims silence, and slices long audio.
+     */
+    fun transcribeOmnilingual(model: File, audio16k: FloatArray, applyHighPass: Boolean = true): String {
+        val engine = omniAsr(model)
+        val cleaned = if (applyHighPass) SpeechTrim.highPass100Hz(audio16k) else audio16k
+        val trimmed = SpeechTrim.trim(cleaned)
+        if (trimmed.size < 1600) return ""
+        val parts = mutableListOf<String>()
+        for (range in pieces(trimmed)) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val stream = engine.createStream()
+            try {
+                stream.acceptWaveform(trimmed.copyOfRange(range.first, range.last + 1), 16000)
+                engine.decode(stream)
+                engine.getResult(stream).text.trim().takeIf { it.isNotEmpty() }?.let(parts::add)
+            } finally {
+                stream.release()
+            }
+        }
+        return parts.joinToString(" ")
+    }
+
+    fun warmOmnilingual(model: File): Boolean = runCatching { omniAsr(model); true }.getOrDefault(false)
+
+    /** Release the loaded sherpa-onnx recognizer (e.g. before invoking MMS fallback in rehear). */
+    @Synchronized
+    fun releaseRecognizer() {
+        recognizer?.second?.release()
+        recognizer = null
+    }
 
     private var identifier: Pair<String, SpokenLanguageIdentification>? = null
 

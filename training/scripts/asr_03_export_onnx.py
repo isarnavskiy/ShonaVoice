@@ -240,6 +240,12 @@ _BROKEN_TEN_BEFORE_UNIT = re.compile(
     re.IGNORECASE,
 )
 _KM_AFTER_DIGIT = re.compile(rf"(?<!\d)(\d+)\s+(?:komita|kilomita){_LETTER_END}", re.IGNORECASE)
+_OMNI_TWO = re.compile(rf"(?<![A-Za-zА-Яа-яЁё0-9])2\s+wo{_LETTER_END}", re.IGNORECASE)
+_OMNI_FIVE = re.compile(rf"(?<![A-Za-zА-Яа-яЁё0-9])5\s+ive{_LETTER_END}", re.IGNORECASE)
+_OMNI_OPIC = re.compile(rf"{_LETTER_START}(zveku|neku|ku|mu|pa)?opic{_LETTER_END}", re.IGNORECASE)
+_OMNI_RASIA = re.compile(rf"{_LETTER_START}(zveku|neku|ku|mu|pa)?rasia{_LETTER_END}", re.IGNORECASE)
+_OMNI_MO_PLACE = re.compile(rf"{_LETTER_START}mo(harare|rusape|kadoma|zimbabwe){_LETTER_END}", re.IGNORECASE)
+_OMNI_KUKO_PLACE = re.compile(rf"{_LETTER_START}kuko(harare|rusape|kadoma|opc){_LETTER_END}", re.IGNORECASE)
 _LOCATIVE_CHAKARI_RE = re.compile(rf"{_LETTER_START}(zveku|neku|ku|mu|pa)chakare{_LETTER_END}", re.IGNORECASE)
 _SHONGLISH_PROCLITIC_RE = re.compile(
     rf"{_LETTER_START}(zveku|neku|ku|mu|pa|ne|na|zve|dze|ve|we|ye|che|re)("
@@ -262,9 +268,19 @@ _SHONA_PROPER_RE = re.compile(
 
 
 def fix_shona(text: str) -> str:
-    """Точный порт SpeechFilter.fixShona() из Android-приложения ShonaVoice v1.15.0."""
+    """Точный порт SpeechFilter.fixShona() из Android-приложения ShonaVoice v1.16.0."""
     result = _LETTER_DIGIT_SPLIT.sub(" ", text)
     result = _DIGIT_LETTER_SPLIT.sub(" ", result)
+    result = _OMNI_TWO.sub("two", result)
+    result = _OMNI_FIVE.sub("five", result)
+    result = _OMNI_OPIC.sub(lambda m: f"{m.group(1) or ''}OPC", result)
+    result = _OMNI_RASIA.sub(lambda m: f"{m.group(1) or ''}Russia", result)
+    result = _OMNI_MO_PLACE.sub(
+        lambda m: f"mu{_SHONA_PROPER_NOUNS.get(m.group(1).lower(), m.group(1))}", result
+    )
+    result = _OMNI_KUKO_PLACE.sub(
+        lambda m: f"ku{_SHONA_PROPER_NOUNS.get(m.group(1).lower(), m.group(1))}", result
+    )
     result = _GRAD_BEFORE_NUMBER.sub("grade", result)
     result = _GREAT_IN_SCHOOL_GRADE.sub(lambda m: f"{m.group(1)} grade", result)
     result = _BROKEN_TEN_BEFORE_UNIT.sub("10", result)

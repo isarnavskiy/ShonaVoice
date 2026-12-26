@@ -17,8 +17,8 @@ android {
         applicationId = "dev.nikita.voice.offline"
         minSdk = 26
         targetSdk = 34
-        versionCode = 34
-        versionName = "1.15.0"
+        versionCode = 35
+        versionName = "1.16.0"
         ndk { abiFilters += "arm64-v8a" }
         manifestPlaceholders["appLabel"] = "Shona Voice"
     }

@@ -153,7 +153,40 @@ def build_from_master(args, rnd: random.Random):
             if len(s_asr) >= 3 and s_asr != x["src"]:
                 sn_ru_asr.append({"src_lang": SNA, "tgt_lang": RUS, "src": s_asr, "tgt": x["tgt"],
                                   "from": x["from"] + "-asr"})
-    sn_ru = sn_ru_clean + sn_ru_asr
+
+    # Склейки 2 фраз без пунктуации (как длинная слитная речь ASR, ТОЛЬКО sn→ru!)
+    sn_ru_concat = []
+    if sn_ru_clean and args.concat_share > 0:
+        non_bible = [x for x in sn_ru_clean if "bible" not in x["from"]]
+        pool_cat = non_bible if len(non_bible) >= 100 else sn_ru_clean
+        k_cat = int(len(sn_ru_clean) * args.concat_share)
+        attempts = 0
+        max_attempts = max(k_cat * 4, 1000)
+        while len(sn_ru_concat) < k_cat and attempts < max_attempts:
+            attempts += 1
+            a = pool_cat[rnd.randrange(len(pool_cat))]
+            b = pool_cat[rnd.randrange(len(pool_cat))]
+            if a["src"] == b["src"]:
+                continue
+            s_cat = f"{asr_like(a['src'])} {asr_like(b['src'])}".strip()
+            r_cat = f"{a['tgt'].strip()} {b['tgt'].strip()}".strip()
+            if 10 <= len(s_cat) <= 240 and 10 <= len(r_cat) <= 280:
+                sn_ru_concat.append({"src_lang": SNA, "tgt_lang": RUS, "src": s_cat, "tgt": r_cat,
+                                     "from": "concat-asr"})
+
+    # Реальные шумные пары OmniASR (ТОЛЬКО sn→ru, никогда в ru→sn!)
+    sn_ru_omni = []
+    n_omni_unique = 0
+    if args.omniasr_pairs:
+        omni_raw = pairs(Path(args.omniasr_pairs))
+        n_omni_unique = len(omni_raw)
+        for _ in range(max(1, args.omniasr_repeat)):
+            sn_ru_omni.extend(
+                {"src_lang": SNA, "tgt_lang": RUS, "src": s, "tgt": r, "from": "omniasr-noise"}
+                for s, r in omni_raw
+            )
+
+    sn_ru = sn_ru_clean + sn_ru_asr + sn_ru_concat + sn_ru_omni
 
     # 2. Обратное направление русский → шона (НОЛЬ веб-краула!)
     rev_priority = []
@@ -202,11 +235,16 @@ def build_from_master(args, rnd: random.Random):
     bench, dev = build_dev(args)
     write_jsonl(Path(args.dev_out), dev)
 
+    extra_info = ""
+    if sn_ru_concat:
+        extra_info += f", concat +{len(sn_ru_concat)}"
+    if sn_ru_omni:
+        extra_info += f", OmniASR +{n_omni_unique}×{max(1, args.omniasr_repeat)}"
     print(
-        f"[v4 master] шона→русский: {len(sn_ru):>7} "
+        f"[v4/v5 master] шона→русский: {len(sn_ru):>7} "
         f"(разговорник {n_pb}×{args.phrasebook_repeat}, custom {n_cu}×{args.custom_repeat}, "
         f"учебники/веб {n_tb}×{args.textbook_repeat}, прямые {n_dh}×{args.direct_repeat}, "
-        f"золотые {n_go}×{args.gold_repeat}, mt560 {n_mt}, web {n_wb}, Библия {n_bi}, ASR +{len(sn_ru_asr)})"
+        f"золотые {n_go}×{args.gold_repeat}, mt560 {n_mt}, web {n_wb}, Библия {n_bi}, ASR +{len(sn_ru_asr)}{extra_info})"
     )
     print(f"[v4 master] русский→шона: {len(ru_sn):>7} (ТОЛЬКО человеческие слои + mt560>={args.rev_mt560_min_sim}, веб-краула: 0)")
     print(f"[v4 master] шона→англ.:   {len(sn_en):>7}")
@@ -310,6 +348,12 @@ def main():
     parser.add_argument("--direct-repeat", type=int, default=3)
     parser.add_argument("--gold-repeat", type=int, default=3)
     parser.add_argument("--asr-aug-share", type=float, default=0.30)
+    parser.add_argument("--omniasr-pairs", default="",
+                        help="TSV реальных шумных пар OmniASR (hyp_sn \\t ru), добавляется ТОЛЬКО в sn→ru")
+    parser.add_argument("--omniasr-repeat", type=int, default=3,
+                        help="Сколько раз повторять реальные пары OmniASR в sn→ru")
+    parser.add_argument("--concat-share", type=float, default=0.0,
+                        help="Доля склеек 2 фраз без пунктуации (как длинная слитная речь ASR), ТОЛЬКО в sn→ru")
     parser.add_argument("--synth", default=str(CLEAN / "synth.sna-rus.tsv"))
     parser.add_argument("--gold-synth", default=str(CLEAN / "gold.synth.sna-rus.tsv"))
     parser.add_argument("--custom", default=str(CLEAN / "custom.sna-rus.tsv"))

@@ -35,6 +35,27 @@
    ]
   },
   {
+   "id": "omniasr-sna-v2",
+   "kind": "asr-sna",
+   "title": "OmniASR 1B · Шона (v2)",
+   "note": "Основная модель распознавания живой речи шона (Meta omniASR-CTC 1B v2 INT8). Лучше разбирает быструю речь, шонглиш и шум в машине.",
+   "license": "Apache 2.0, Meta AI",
+   "files": [
+    {
+     "path": "omniasr-sna-v2/model.int8.onnx",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/omniasr-1b-v2-model.int8.onnx",
+     "bytes": 1032239439,
+     "sha256": "8af72da192fc2c8567c328d4f8059bdf47f182a0369077893c295ef39740c637"
+    },
+    {
+     "path": "omniasr-sna-v2/tokens.txt",
+     "url": "https://github.com/isarnavskiy/ShonaVoice/releases/download/test-models/omniasr-1b-v2-tokens.txt",
+     "bytes": 90630,
+     "sha256": "7d99997ef207ff14c2cfe825f2aa037528ea250113cc3c6392bfe49326884ba6"
+    }
+   ]
+  },
+  {
    "id": "mms-sna-v2",
    "kind": "asr-sna",
    "title": "MMS-1B · Шона (v2)",

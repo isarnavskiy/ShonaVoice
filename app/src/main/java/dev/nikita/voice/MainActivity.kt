@@ -391,6 +391,7 @@ class MainActivity : Activity() {
             runOnUiThread { end(op, "Не удалось загрузить библиотеки моделей на этом телефоне.") }
         } catch (e: OutOfMemoryError) {
             ModelCache.clear()
+            SherpaModels.clear()
             runOnUiThread { end(op, "Недостаточно оперативной памяти. Закройте другие приложения и повторите.") }
         }
     }
@@ -470,18 +471,40 @@ class MainActivity : Activity() {
 
     private fun gigaAm(): File = File(pack(Variants.RUSSIAN_ASR), "model.onnx")
 
-    private fun recognizerLabel(lang: String) = if (lang == "rus") "GigaAM" else "MMS"
-
-    private fun recognize(path: File, lang: String, recording: () -> FloatArray): String {
-        if (lang != "rus") return MmsAsr(path).transcribe(lang, recording)
-        val giga = gigaAm()
-        // Load the recognizer while the microphone is still collecting, like MMS does.
-        SherpaModels.warmGigaAm(giga)
-        return SherpaModels.transcribeGigaAm(giga, recording())
+    private fun omniShonaModel(): File? {
+        val store = downloads ?: return null
+        if (!store.isReady(Variants.SHONA_ASR_OMNI)) return null
+        val dir = store.directory(Variants.SHONA_ASR_OMNI)
+        val model = File(dir, "model.int8.onnx")
+        val tokens = File(dir, "tokens.txt")
+        return if (model.isFile && tokens.isFile) model else null
     }
 
-    private fun warmRecognizer(path: File, lang: String): Boolean =
-        if (lang == "rus") SherpaModels.warmGigaAm(gigaAm()) else MmsAsr(path).warm(lang)
+    private fun recognizerLabel(lang: String) = when {
+        lang == "rus" -> "GigaAM"
+        omniShonaModel() != null -> "OmniASR"
+        else -> "MMS"
+    }
+
+    private fun recognize(path: File, lang: String, recording: () -> FloatArray): String {
+        if (lang == "rus") {
+            val giga = gigaAm()
+            // Load the recognizer while the microphone is still collecting, like MMS does.
+            SherpaModels.warmGigaAm(giga)
+            return SherpaModels.transcribeGigaAm(giga, recording())
+        }
+        val omni = omniShonaModel()
+        if (omni != null) {
+            SherpaModels.warmOmnilingual(omni)
+            return SherpaModels.transcribeOmnilingual(omni, recording())
+        }
+        return MmsAsr(path).transcribe(lang, recording)
+    }
+
+    private fun warmRecognizer(path: File, lang: String): Boolean = when {
+        lang == "rus" -> SherpaModels.warmGigaAm(gigaAm())
+        else -> omniShonaModel()?.let { SherpaModels.warmOmnilingual(it) } ?: MmsAsr(path).warm(lang)
+    }
 
     private fun piperModel(voice: String): File = File(pack(voice), "model.onnx")
 
@@ -502,6 +525,7 @@ class MainActivity : Activity() {
         val status = store?.statusJson() ?: JSONObject().put("packs", JSONArray())
         return JSONObject().put("defaultRuVoice", Variants.DEFAULT_RUSSIAN_VOICE)
             .put("translator", translatorLabel()).put("translatorId", translatorId())
+            .put("shonaAsr", recognizerLabel("sna"))
             .put("downloads", status)
             .put("ruVoices", voices).toString()
     }
@@ -813,6 +837,7 @@ class MainActivity : Activity() {
                 Log.w("ShonaVoice", "Draft skipped", e)
             } catch (e: OutOfMemoryError) {
                 ModelCache.clear()
+                SherpaModels.clear()
             } finally {
                 runOnUiThread { op.drafting = false }
             }
@@ -904,6 +929,7 @@ class MainActivity : Activity() {
                 runOnUiThread { if (active === op) screen.send(op.id, "live-error", event) }
             } catch (e: OutOfMemoryError) {
                 ModelCache.clear()
+                SherpaModels.clear()
                 val event = JSONObject().put("seq", seq).put("error", "Недостаточно памяти для фрагмента.").toString()
                 runOnUiThread { if (active === op) screen.send(op.id, "live-error", event) }
             } finally {
@@ -1082,8 +1108,19 @@ class MainActivity : Activity() {
                 for ((factor, name) in SPEEDS) offer(recognize(path, src) { Resampler.stretch(audio, factor) }, "$label, $name")
                 if (mms.has(src)) for (text in mms.alternatives(src, audio, 2)) offer(text, "MMS")
             } else {
-                for (text in mms.alternatives(src, audio)) offer(text, "MMS")
-                for ((factor, name) in SPEEDS.take(2)) offer(mms.transcribe(src) { Resampler.stretch(audio, factor) }, "MMS, $name")
+                val omni = omniShonaModel()
+                if (omni != null) {
+                    offer(SherpaModels.transcribeOmnilingual(omni, audio, applyHighPass = true), "OmniASR")
+                    offer(SherpaModels.transcribeOmnilingual(omni, audio, applyHighPass = false), "OmniASR, без фильтра")
+                    for ((factor, name) in SPEEDS.take(2)) {
+                        offer(SherpaModels.transcribeOmnilingual(omni, Resampler.stretch(audio, factor), applyHighPass = true), "OmniASR, $name")
+                    }
+                    SherpaModels.releaseRecognizer()
+                    for (text in mms.alternatives(src, audio, 2)) offer(text, "MMS")
+                } else {
+                    for (text in mms.alternatives(src, audio)) offer(text, "MMS")
+                    for ((factor, name) in SPEEDS.take(2)) offer(mms.transcribe(src) { Resampler.stretch(audio, factor) }, "MMS, $name")
+                }
             }
             check(count > 0) { "Не удалось расслышать речь в этом месте записи." }
             JSONObject().put("count", count).toString()

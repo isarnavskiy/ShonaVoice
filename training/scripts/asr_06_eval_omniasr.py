@@ -374,6 +374,7 @@ def main():
     parser.add_argument("--mms-v2-adapter", default=None, help="Путь к adapter.sna.safetensors")
     parser.add_argument("--skip-mms-v2", action="store_true")
     parser.add_argument("--skip-gtcrn", action="store_true")
+    parser.add_argument("--car-only", action="store_true", help="Пропустить FLEURS/WaxalNLP и прогнать только 12 сегментов автозаписи")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -390,8 +391,8 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Загружаем тестовые манифесты
-    fleurs_all = load_jsonl(manifests_dir / "test_fleurs.jsonl")
-    waxal_all = load_jsonl(manifests_dir / "test_waxal.jsonl")
+    fleurs_all = [] if args.car_only else load_jsonl(manifests_dir / "test_fleurs.jsonl")
+    waxal_all = [] if args.car_only else load_jsonl(manifests_dir / "test_waxal.jsonl")
 
     quality_json = repo_root / "docs" / "quality" / "shona-asr.json"
     fleurs32 = []

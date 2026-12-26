@@ -797,12 +797,12 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     </section>
     <section class="settings-block needs-variants" id="variantSettings" aria-labelledby="variantTitle" hidden>
       <h3 id="variantTitle">Модели</h3>
-      <p class="hint">Перевод: <span id="translatorName">NLLB 1.3B · INT8 (v4)</span> (напрямую). Распознавание шона: MMS-1B v2, русской речи: GigaAM v3. Язык речи: Whisper tiny. Русский голос: Piper. Голос шона: EveryVoice.</p>
+      <p class="hint">Перевод: <span id="translatorName">NLLB 1.3B · INT8 (v4)</span> (напрямую). Распознавание шона: OmniASR 1B v2 (резерв: MMS-1B v2), русской речи: GigaAM v3. Язык речи: Whisper tiny. Русский голос: Piper. Голос шона: EveryVoice.</p>
       <p id="downloadsInfo"></p>
       <div id="packList"></div>
       <button type="button" class="linkbtn" id="downloadAll" hidden>Скачать модели</button>
     </section>
-    <details class="models-credit"><summary>О приложении и моделях</summary><p>За прямой перевод отвечает дообученная NLLB-200 1.3B (v4), за распознавание речи шона — дообученный адаптер MMS-1B (v2). Meta AI распространяет исходные модели по лицензии CC BY-NC 4.0. Русскую речь распознаёт GigaAM v3 от Сбера (лицензия MIT), язык речи определяет Whisper tiny от OpenAI (лицензия MIT), русским голосом говорит Piper, голос шона EveryVoice OpenBible от multilingual-tts распространяется по лицензии CC BY-SA 4.0.</p><p>В приложении используются ONNX Runtime, sherpa-onnx и SentencePiece. Сведения об исходных моделях, авторах и изменениях включены в APK.</p></details>
+    <details class="models-credit"><summary>О приложении и моделях</summary><p>За прямой перевод отвечает дообученная NLLB-200 1.3B (v4), за распознавание речи шона — Meta OmniASR 1B v2 (лицензия Apache 2.0) и резервный дообученный адаптер MMS-1B (v2). Meta AI распространяет исходные модели NLLB и MMS по лицензии CC BY-NC 4.0. Русскую речь распознаёт GigaAM v3 от Сбера (лицензия MIT), язык речи определяет Whisper tiny от OpenAI (лицензия MIT), русским голосом говорит Piper, голос шона EveryVoice OpenBible от multilingual-tts распространяется по лицензии CC BY-SA 4.0.</p><p>В приложении используются ONNX Runtime, sherpa-onnx и SentencePiece. Сведения об исходных моделях, авторах и изменениях включены в APK.</p></details>
     <button type="button" id="feedback" class="linkbtn feedback"><i data-i="comment"></i>Обратная связь<i data-i="east"></i></button>
   </section>
   <section id="feedbackPane" hidden>
@@ -2587,7 +2587,7 @@ html[data-tech="off"] .live-item .meta .play { margin-left: auto; }
     divider.textContent = 'Разговор · ' + hm(new Date()) + ' · ' + langs[src] + ' → ' + langs[dst];
     feed.append(divider);
     $('livePanel').hidden = false;
-    $('liveRoute').textContent = 'Распознавание ' + (src === 'ru' ? 'GigaAM' : 'MMS') + ' · перевод ' + (variantInfo && variantInfo.translator || 'NLLB 1.3B') + ' напрямую';
+    $('liveRoute').textContent = 'Распознавание ' + (src === 'ru' ? 'GigaAM' : (variantInfo && variantInfo.shonaAsr || 'OmniASR')) + ' · перевод ' + (variantInfo && variantInfo.translator || 'NLLB 1.3B') + ' напрямую';
     $('liveStatus').textContent = 'Включаю микрофон…';
     clearInterval(liveClock);
     liveClock = setInterval(liveStatusUi, 1000);

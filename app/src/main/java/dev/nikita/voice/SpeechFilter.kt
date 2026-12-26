@@ -65,6 +65,12 @@ internal object SpeechFilter {
         "(?i)${START}(?:t\\s+0|1\\s+e\\s+0)(?=\\s+(?:km|kilometres?|kilometers?|komita|kilomita|metres?|meters?)$END)"
     )
     private val kmAfterDigit = Regex("(?i)(?<!\\d)(\\d+)\\s+(?:komita|kilomita)$END")
+    private val omniTwoRegex = Regex("(?i)(?<![\\p{L}\\d])2\\s+wo$END")
+    private val omniFiveRegex = Regex("(?i)(?<![\\p{L}\\d])5\\s+ive$END")
+    private val omniOpicRegex = Regex("(?i)${START}(zveku|neku|ku|mu|pa)?opic$END")
+    private val omniRasiaRegex = Regex("(?i)${START}(zveku|neku|ku|mu|pa)?rasia$END")
+    private val omniMoPlaceRegex = Regex("(?i)${START}mo(harare|rusape|kadoma|zimbabwe)$END")
+    private val omniKukoPlaceRegex = Regex("(?i)${START}kuko(harare|rusape|kadoma|opc)$END")
 
     /** Full Shona simple and compound locative/associative prefixes (longest first). */
     private const val SHONA_PREFIXES =
@@ -227,14 +233,26 @@ internal object SpeechFilter {
     )
 
     /**
-     * Cleans lowercase MMS output on Shona: separates glued digits (grad5 -> grade 5, 10km -> 10 km),
-     * splits Shona proclitics glued to English Shonglish words (nelife -> ne life), repairs unambiguous
-     * grade/unit slips (grad six -> grade six, t 0 km -> 10 km) and restores casing on Zimbabwean cities,
-     * countries and institutions (zvekukadoma -> zvekuKadoma, kukuopc -> kuOPC).
+     * Cleans lowercase ASR output on Shona (OmniASR and MMS): separates glued digits (grad5 -> grade 5,
+     * 10km -> 10 km), repairs OmniASR digit-word splits and phonetic slips (2 wo -> two, 5 ive -> five,
+     * kuopic -> kuOPC, kurasia -> kuRussia, moharare -> muHarare, kukoharare -> kuHarare), splits Shona
+     * proclitics glued to English Shonglish words (nelife -> ne life), repairs unambiguous grade/unit
+     * slips (grad six -> grade six, t 0 km -> 10 km) and restores casing on Zimbabwean cities, countries
+     * and institutions (zvekukadoma -> zvekuKadoma, kukuopc -> kuOPC).
      */
     fun fixShona(text: String): String {
         var result = letterDigitSplit.replace(text, " ")
         result = digitLetterSplit.replace(result, " ")
+        result = omniTwoRegex.replace(result) { "two" }
+        result = omniFiveRegex.replace(result) { "five" }
+        result = omniOpicRegex.replace(result) { match -> "${match.groupValues[1]}OPC" }
+        result = omniRasiaRegex.replace(result) { match -> "${match.groupValues[1]}Russia" }
+        result = omniMoPlaceRegex.replace(result) { match ->
+            "mu${shonaProperNouns[match.groupValues[1].lowercase()] ?: match.groupValues[1]}"
+        }
+        result = omniKukoPlaceRegex.replace(result) { match ->
+            "ku${shonaProperNouns[match.groupValues[1].lowercase()] ?: match.groupValues[1]}"
+        }
         result = gradBeforeNumber.replace(result) { "grade" }
         result = greatInSchoolGrade.replace(result) { match -> "${match.groupValues[1]} grade" }
         result = brokenTenBeforeUnit.replace(result) { "10" }
