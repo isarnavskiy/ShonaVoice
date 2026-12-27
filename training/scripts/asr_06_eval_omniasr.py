@@ -47,7 +47,7 @@ from asr_03_export_onnx import (  # noqa: E402
     highpass_100hz,
     load_audio_wav_or_any,
 )
-from common import ENG, RUS, SNA, progress_bar, silence_hf_warnings  # noqa: E402
+from common import ENG, RUS, SNA, format_with_context, progress_bar, silence_hf_warnings  # noqa: E402
 
 OMNIASR_SPECS = {
     "1b": {
@@ -375,6 +375,7 @@ def main():
     parser.add_argument("--skip-mms-v2", action="store_true")
     parser.add_argument("--skip-gtcrn", action="store_true")
     parser.add_argument("--car-only", action="store_true", help="Пропустить FLEURS/WaxalNLP и прогнать только 12 сегментов автозаписи")
+    parser.add_argument("--context", action="store_true", help="Также оценить последовательный контекстный перевод (prev_ru ||| cur_sn)")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -521,8 +522,8 @@ def main():
         del recognizer
         gc.collect()
 
-    # 5. Сквозной перевод автозаписи через NLLB-1.3B v4
-    print("\n>>> Сквозной перевод всех вариантов автозаписи через NLLB-1.3B v4...", flush=True)
+    # 5. Сквозной перевод автозаписи через NLLB
+    print("\n>>> Сквозной перевод всех вариантов автозаписи через NLLB...", flush=True)
     nllb_model, nllb_tok, nllb_used = bench_mod.load_nllb_v4(args.nllb_dir)
     if nllb_model is not None:
         for name, cfg in car_configs.items():
@@ -534,11 +535,23 @@ def main():
             cfg["ru_pivot"] = ru_piv
             cfg["m_dir"] = bench_mod.score_ru(car_refs_ru, ru_dir)
             cfg["m_piv"] = bench_mod.score_ru(car_refs_ru, ru_piv)
+            ctx_info = ""
+            if args.context:
+                ru_ctx = []
+                prev_ru = ""
+                for txt in texts:
+                    inp = format_with_context(prev_ru, txt) if prev_ru else txt
+                    pred = bench_mod.nllb_translate_list(nllb_model, nllb_tok, [inp], SNA, RUS, beams=3)[0]
+                    ru_ctx.append(pred)
+                    prev_ru = pred
+                cfg["ru_ctx"] = ru_ctx
+                cfg["m_ctx"] = bench_mod.score_ru(car_refs_ru, ru_ctx)
+                ctx_info = f" | ctx={cfg['m_ctx']['chrf']:5.2f} (doc={cfg['m_ctx']['chrf_doc']:5.2f})"
             asr_s = f"WER={cfg['asr']['wer']:5.2f}% CER={cfg['asr']['cer']:5.2f}%" if cfg["asr"] else "oracle"
             print(
                 f"  {name:34s} | {asr_s:23s} | dir={cfg['m_dir']['chrf']:5.2f} "
                 f"(doc={cfg['m_dir']['chrf_doc']:5.2f}) | piv={cfg['m_piv']['chrf']:5.2f} "
-                f"(doc={cfg['m_piv']['chrf_doc']:5.2f})",
+                f"(doc={cfg['m_piv']['chrf_doc']:5.2f}){ctx_info}",
                 flush=True,
             )
         del nllb_model, nllb_tok
@@ -576,19 +589,33 @@ def main():
         md.append(f"| `{lbl}` | {fmt_sp('fleurs_32')} | {fmt_sp('fleurs_sub')} | {fmt_sp('waxal_sub')} | {rtf_s} |")
     md.append("")
 
-    md.append("## 3. Реальная шумная автозапись WhatsApp (12 сегментов + `NLLB-1.3B v4`)\n")
-    md.append("| Конфигурация | WER ↓ | CER ↓ | Ru `chrF++` (direct) ↑ | Doc `chrF++` (dir) ↑ | Ru `chrF++` (pivot) ↑ | Doc `chrF++` (piv) ↑ | BLEU (dir/piv) ↑ | RTF ↓ |")
-    md.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-    for name, cfg in car_configs.items():
-        w = f"{cfg['asr']['wer']:.2f}%" if cfg["asr"] else "—"
-        c = f"{cfg['asr']['cer']:.2f}%" if cfg["asr"] else "—"
-        md_d = cfg.get("m_dir") or {}
-        md_p = cfg.get("m_piv") or {}
-        b_s = f"{md_d.get('bleu', 0):.2f} / {md_p.get('bleu', 0):.2f}" if md_d else "—"
-        md.append(
-            f"| `{name}` | {w} | {c} | {md_d.get('chrf', '—')} | {md_d.get('chrf_doc', '—')} | "
-            f"{md_p.get('chrf', '—')} | {md_p.get('chrf_doc', '—')} | {b_s} | {cfg['rtf']} |"
-        )
+    md.append("## 3. Реальная шумная автозапись WhatsApp (12 сегментов + NLLB)\n")
+    if args.context:
+        md.append("| Конфигурация | WER ↓ | CER ↓ | Ru `chrF++` (dir) ↑ | Doc `chrF++` (dir) ↑ | Ru `chrF++` (dir+ctx) ↑ | Doc `chrF++` (dir+ctx) ↑ | BLEU (dir/ctx) ↑ | RTF ↓ |")
+        md.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for name, cfg in car_configs.items():
+            w = f"{cfg['asr']['wer']:.2f}%" if cfg["asr"] else "—"
+            c = f"{cfg['asr']['cer']:.2f}%" if cfg["asr"] else "—"
+            md_d = cfg.get("m_dir") or {}
+            md_c = cfg.get("m_ctx") or {}
+            b_s = f"{md_d.get('bleu', 0):.2f} / {md_c.get('bleu', 0):.2f}" if md_d else "—"
+            md.append(
+                f"| `{name}` | {w} | {c} | {md_d.get('chrf', '—')} | {md_d.get('chrf_doc', '—')} | "
+                f"{md_c.get('chrf', '—')} | {md_c.get('chrf_doc', '—')} | {b_s} | {cfg['rtf']} |"
+            )
+    else:
+        md.append("| Конфигурация | WER ↓ | CER ↓ | Ru `chrF++` (direct) ↑ | Doc `chrF++` (dir) ↑ | Ru `chrF++` (pivot) ↑ | Doc `chrF++` (piv) ↑ | BLEU (dir/piv) ↑ | RTF ↓ |")
+        md.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for name, cfg in car_configs.items():
+            w = f"{cfg['asr']['wer']:.2f}%" if cfg["asr"] else "—"
+            c = f"{cfg['asr']['cer']:.2f}%" if cfg["asr"] else "—"
+            md_d = cfg.get("m_dir") or {}
+            md_p = cfg.get("m_piv") or {}
+            b_s = f"{md_d.get('bleu', 0):.2f} / {md_p.get('bleu', 0):.2f}" if md_d else "—"
+            md.append(
+                f"| `{name}` | {w} | {c} | {md_d.get('chrf', '—')} | {md_d.get('chrf_doc', '—')} | "
+                f"{md_p.get('chrf', '—')} | {md_p.get('chrf_doc', '—')} | {b_s} | {cfg['rtf']} |"
+            )
     md.append("")
     report_md = "\n".join(md) + "\n"
 
@@ -599,12 +626,17 @@ def main():
         samp.append(f"REF RU: {seg['ref_ru']}")
         for name, cfg in car_configs.items():
             if name == "oracle-ref":
+                if "ru_ctx" in cfg:
+                    samp.append(f"  {name:34s} [DIR]: {cfg['ru_direct'][idx]}")
+                    samp.append(f"  {'':34s} [CTX]: {cfg['ru_ctx'][idx]}")
                 continue
             if "(raw)" in name:
                 continue
             samp.append(f"  {name:34s} [SN ]: {cfg['texts'][idx]}")
             if "ru_direct" in cfg:
                 samp.append(f"  {'':34s} [DIR]: {cfg['ru_direct'][idx]}")
+            if "ru_ctx" in cfg:
+                samp.append(f"  {'':34s} [CTX]: {cfg['ru_ctx'][idx]}")
             if "ru_pivot" in cfg:
                 samp.append(f"  {'':34s} [PIV]: {cfg['ru_pivot'][idx]}")
     samp_txt = "\n".join(samp) + "\n"

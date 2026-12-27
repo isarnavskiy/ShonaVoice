@@ -26,7 +26,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from common import CLEAN, ENG, RUS, SNA, TRAIN, benchmark, benchmark_available, read_tsv, resolve_benchmark, write_jsonl
+from common import (CLEAN, ENG, RUS, SNA, TRAIN, benchmark, benchmark_available,
+                    format_with_context, read_tsv, resolve_benchmark, write_jsonl)
 
 
 def asr_like(text: str) -> str:
@@ -82,6 +83,16 @@ def build_dev(args):
         {"src_lang": SNA, "tgt_lang": RUS, "src": s, "tgt": r, "from": f"{bench}-dev"}
         for s, r in zip(dev_sn, dev_ru)
     ][: args.dev_size]
+    if getattr(args, "context_dev", False) and len(dev_sn) >= 2:
+        max_ctx_dev = min(150, len(dev_sn) - 1)
+        for i in range(1, max_ctx_dev + 1):
+            dev.append({
+                "src_lang": SNA,
+                "tgt_lang": RUS,
+                "src": format_with_context(dev_ru[i - 1], dev_sn[i], args.context_max_prev_chars),
+                "tgt": dev_ru[i],
+                "from": f"{bench}-dev-ctx",
+            })
     if args.fleurs_dev_size > 0 and bench != "fleurs" and benchmark_available("fleurs", "dev"):
         f_sn, f_ru = benchmark("fleurs", SNA, "dev"), benchmark("fleurs", RUS, "dev")
         dev += [
@@ -177,6 +188,7 @@ def build_from_master(args, rnd: random.Random):
     # Реальные шумные пары OmniASR (ТОЛЬКО sn→ru, никогда в ru→sn!)
     sn_ru_omni = []
     n_omni_unique = 0
+    omni_raw = []
     if args.omniasr_pairs:
         omni_raw = pairs(Path(args.omniasr_pairs))
         n_omni_unique = len(omni_raw)
@@ -186,7 +198,56 @@ def build_from_master(args, rnd: random.Random):
                 for s, r in omni_raw
             )
 
-    sn_ru = sn_ru_clean + sn_ru_asr + sn_ru_concat + sn_ru_omni
+    # Контекстные пары (v6: prev_ru ||| cur_sn -> cur_ru и prev_sn ||| cur_ru -> cur_sn)
+    sn_ru_ctx = []
+    ru_sn_ctx = []
+    if args.context_pairs and Path(args.context_pairs).exists():
+        ctx_rows = [c for c in read_tsv(Path(args.context_pairs)) if len(c) >= 5 and c[0] and c[1] and c[2] and c[3]]
+        priority_prefixes = ("custom", "phrasebook", "direct_human", "textbook", "gold", "mt560")
+        hi_ctx = [c for c in ctx_rows if c[4].startswith(priority_prefixes)]
+        lo_ctx = [c for c in ctx_rows if not c[4].startswith(priority_prefixes)]
+        rnd.shuffle(hi_ctx)
+        rnd.shuffle(lo_ctx)
+        picked_sn_ctx = (hi_ctx + lo_ctx)[: args.context_max]
+        ru_pool = [c[1] for c in ctx_rows]
+        sn_pool = [c[0] for c in ctx_rows]
+        for prev_sn, prev_ru, cur_sn, cur_ru, origin in picked_sn_ctx:
+            use_prev = rnd.choice(ru_pool) if (ru_pool and rnd.random() < args.context_distractor_share) else prev_ru
+            cur_in = asr_like(cur_sn) if rnd.random() < args.context_asr_share else cur_sn
+            if len(cur_in) < 3:
+                cur_in = cur_sn
+            sn_ru_ctx.append({
+                "src_lang": SNA,
+                "tgt_lang": RUS,
+                "src": format_with_context(use_prev, cur_in, args.context_max_prev_chars),
+                "tgt": cur_ru,
+                "from": f"ctx-{origin}",
+            })
+        # Устойчивость на шумном выходе OmniASR при наличии случайного предыдущего контекста (20% от omni_raw)
+        if omni_raw and ru_pool:
+            k_omni_ctx = max(1, int(len(omni_raw) * 0.20))
+            for s, r in rnd.sample(omni_raw, min(len(omni_raw), k_omni_ctx)):
+                sn_ru_ctx.append({
+                    "src_lang": SNA,
+                    "tgt_lang": RUS,
+                    "src": format_with_context(rnd.choice(ru_pool), s, args.context_max_prev_chars),
+                    "tgt": r,
+                    "from": "ctx-omniasr-distractor",
+                })
+        # Обратное направление ru→sn с контекстом: ТОЛЬКО чистые человеческие/mt560 слои (без веб-краула!)
+        rev_candidates = [c for c in hi_ctx if "web" not in c[4] and "ft-" not in c[4]]
+        rnd.shuffle(rev_candidates)
+        for prev_sn, prev_ru, cur_sn, cur_ru, origin in rev_candidates[: args.context_rev_max]:
+            use_prev = rnd.choice(sn_pool) if (sn_pool and rnd.random() < args.context_distractor_share) else prev_sn
+            ru_sn_ctx.append({
+                "src_lang": RUS,
+                "tgt_lang": SNA,
+                "src": format_with_context(use_prev, cur_ru, args.context_max_prev_chars),
+                "tgt": cur_sn,
+                "from": f"ctx-rev-{origin}",
+            })
+
+    sn_ru = sn_ru_clean + sn_ru_asr + sn_ru_concat + sn_ru_omni + sn_ru_ctx
 
     # 2. Обратное направление русский → шона (НОЛЬ веб-краула!)
     rev_priority = []
@@ -228,7 +289,7 @@ def build_from_master(args, rnd: random.Random):
     en_ru_rows = [{"src_lang": ENG, "tgt_lang": RUS, "src": e, "tgt": r, "from": "anchor-enru"}
                   for e, r in en_ru_pool[: args.en_ru_pairs]]
 
-    train = sn_ru + ru_sn + sn_en + en_sn_rows + en_ru_rows
+    train = sn_ru + ru_sn + ru_sn_ctx + sn_en + en_sn_rows + en_ru_rows
     rnd.shuffle(train)
     n = write_jsonl(Path(args.train_out), train)
 
@@ -240,13 +301,15 @@ def build_from_master(args, rnd: random.Random):
         extra_info += f", concat +{len(sn_ru_concat)}"
     if sn_ru_omni:
         extra_info += f", OmniASR +{n_omni_unique}×{max(1, args.omniasr_repeat)}"
+    if sn_ru_ctx:
+        extra_info += f", ctx +{len(sn_ru_ctx)}"
     print(
-        f"[v4/v5 master] шона→русский: {len(sn_ru):>7} "
+        f"[v4/v5/v6 master] шона→русский: {len(sn_ru):>7} "
         f"(разговорник {n_pb}×{args.phrasebook_repeat}, custom {n_cu}×{args.custom_repeat}, "
         f"учебники/веб {n_tb}×{args.textbook_repeat}, прямые {n_dh}×{args.direct_repeat}, "
         f"золотые {n_go}×{args.gold_repeat}, mt560 {n_mt}, web {n_wb}, Библия {n_bi}, ASR +{len(sn_ru_asr)}{extra_info})"
     )
-    print(f"[v4 master] русский→шона: {len(ru_sn):>7} (ТОЛЬКО человеческие слои + mt560>={args.rev_mt560_min_sim}, веб-краула: 0)")
+    print(f"[v4/v5/v6 master] русский→шона: {len(ru_sn) + len(ru_sn_ctx):>7} (ТОЛЬКО человеческие слои + mt560>={args.rev_mt560_min_sim}, ctx +{len(ru_sn_ctx)}, веб-краула: 0)")
     print(f"[v4 master] шона→англ.:   {len(sn_en):>7}")
     print(f"[v4 master] англ.→шона:   {len(en_sn_rows):>7}")
     print(f"[v4 master] англ.→рус.:   {len(en_ru_rows):>7}")
@@ -354,6 +417,18 @@ def main():
                         help="Сколько раз повторять реальные пары OmniASR в sn→ru")
     parser.add_argument("--concat-share", type=float, default=0.0,
                         help="Доля склеек 2 фраз без пунктуации (как длинная слитная речь ASR), ТОЛЬКО в sn→ru")
+    parser.add_argument("--context-pairs", default="",
+                        help="TSV последовательных пар (prev_sn, prev_ru, cur_sn, cur_ru, origin) для v6")
+    parser.add_argument("--context-max", type=int, default=60_000, help="Макс. контекстных примеров sn→ru")
+    parser.add_argument("--context-rev-max", type=int, default=15_000, help="Макс. контекстных примеров ru→sn")
+    parser.add_argument("--context-asr-share", type=float, default=0.40,
+                        help="Доля контекстных пар sn→ru с cur_sn в формате ASR")
+    parser.add_argument("--context-distractor-share", type=float, default=0.12,
+                        help="Доля контекстных пар со случайным несвязанным prev (защита от галлюцинаций)")
+    parser.add_argument("--context-max-prev-chars", type=int, default=140,
+                        help="Макс. длина хвоста предыдущей фразы в символах")
+    parser.add_argument("--context-dev", action="store_true",
+                        help="Добавить последовательные контекстные пары из dev в dev.jsonl")
     parser.add_argument("--synth", default=str(CLEAN / "synth.sna-rus.tsv"))
     parser.add_argument("--gold-synth", default=str(CLEAN / "gold.synth.sna-rus.tsv"))
     parser.add_argument("--custom", default=str(CLEAN / "custom.sna-rus.tsv"))

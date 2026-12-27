@@ -49,6 +49,27 @@ def normalize(text: str) -> str:
     return SPACES.sub(" ", text).strip()
 
 
+CTX_SEP = " ||| "
+
+
+def format_with_context(prev: str, cur: str, max_prev_chars: int = 140) -> str:
+    """Добавляет хвост предыдущей фразы перед разделителем ||| (сохраняя конец контекста)."""
+    cur_clean = normalize(cur or "")
+    prev_clean = normalize(prev or "")
+    if not prev_clean or max_prev_chars <= 0:
+        return cur_clean
+    if len(prev_clean) > max_prev_chars:
+        tail = prev_clean[-max_prev_chars:]
+        sp = tail.find(" ")
+        if sp > 0 and len(tail) - sp > 12:
+            tail = tail[sp + 1 :].strip()
+    else:
+        tail = prev_clean
+    if not tail:
+        return cur_clean
+    return f"{tail}{CTX_SEP}{cur_clean}"
+
+
 def share(pattern: re.Pattern, text: str) -> float:
     letters = [ch for ch in text if ch.isalpha()]
     if not letters:

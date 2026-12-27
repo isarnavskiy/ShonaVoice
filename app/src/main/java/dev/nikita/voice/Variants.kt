@@ -3,7 +3,7 @@ package dev.nikita.voice
 import org.json.JSONObject
 
 /**
- * The production model set: direct NLLB-200 1.3B v4 (INT8) translation, Meta OmniASR 1B v2 Shona ASR
+ * The production model set: direct NLLB-200 1.3B v5 (INT8) translation, Meta OmniASR 1B v2 Shona ASR
  * (with MMS-1B v2 fallback), GigaAM v3 Russian ASR, Whisper tiny language ID, Piper Russian voices
  * (Irina / Dmitri), and EveryVoice Shona speech output.
  */
@@ -27,7 +27,7 @@ internal object Variants {
             .takeIf { it in RUSSIAN_VOICES } ?: DEFAULT_RUSSIAN_VOICE
     }
 
-    /** Translation always runs directly with the fine-tuned NLLB 1.3B v4 model. */
+    /** Translation always runs directly with the fine-tuned NLLB 1.3B v5 model. */
     fun viaEnglish(src: String, dst: String): Boolean = false
 
     fun routeLabel(src: String, dst: String, viaEnglish: Boolean = false): String = "напрямую"

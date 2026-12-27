@@ -465,7 +465,7 @@ class MainActivity : Activity() {
 
     private fun translatorId(): String = Variants.DEFAULT_TRANSLATOR
 
-    private fun translatorLabel(id: String = translatorId()): String = downloads?.pack(id)?.title ?: "NLLB 1.3B · INT8 (v4)"
+    private fun translatorLabel(id: String = translatorId()): String = downloads?.pack(id)?.title ?: "NLLB 1.3B · INT8 (v5)"
 
     private fun translator() = Nllb(pack(translatorId()))
 
