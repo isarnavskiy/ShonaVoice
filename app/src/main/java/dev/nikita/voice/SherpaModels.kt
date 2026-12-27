@@ -129,11 +129,13 @@ internal object SherpaModels {
 
     /**
      * Recognize 16 kHz mono Shona speech with Meta OmniASR 1B v2 (INT8 CTC).
-     * Optionally applies the 100 Hz high-pass rumble filter, trims silence, and slices long audio.
+     * When [applyHighPass] is null (default), applies the 100 Hz high-pass filter adaptively only if
+     * noticeable low-frequency rumble is detected ([SpeechTrim.shouldHighPass]).
      */
-    fun transcribeOmnilingual(model: File, audio16k: FloatArray, applyHighPass: Boolean = true): String {
+    fun transcribeOmnilingual(model: File, audio16k: FloatArray, applyHighPass: Boolean? = null): String {
         val engine = omniAsr(model)
-        val cleaned = if (applyHighPass) SpeechTrim.highPass100Hz(audio16k) else audio16k
+        val useHp = applyHighPass ?: SpeechTrim.shouldHighPass(audio16k)
+        val cleaned = if (useHp) SpeechTrim.highPass100Hz(audio16k) else audio16k
         val trimmed = SpeechTrim.trim(cleaned)
         if (trimmed.size < 1600) return ""
         val parts = mutableListOf<String>()

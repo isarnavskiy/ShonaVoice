@@ -1003,22 +1003,25 @@ class MainActivity : Activity() {
             val dst = language(fixed.optString("to").ifBlank { if (src == "sna") "ru" else "sn" })
             require(src != dst) { "У записи нет направления перевода." }
             val path = models()
+            val omni = if (src == "sna") omniShonaModel() else null
             val via = Variants.viaEnglish(src, dst)
+            val asrTag = if (omni != null) "OmniASR ×3" else recognizerLabel(src)
             val variant = translatorLabel() + " · " + Variants.routeLabel(src, dst, via) + " · " +
-                recognizerLabel(src) + " · по записи"
+                asrTag + " · по записи"
             val totalMs = meta.optLong("ms")
             // A voice phrase stays a voice phrase in the journal; a talk keeps its phrases grouped.
             val mode = if (meta.optString("mode") == "voice") "voice" else "live"
             val startedAt = meta.optLong("at", System.currentTimeMillis())
             val entries = mutableListOf<JSONObject>()
+            var prevRecognized = ""
             var window = ShortArray(0)
             var filled = 0
             var windowRate = 0
             var consumed = 0L // Samples before the window, at the file's rate.
-            fun piece(pcm: ShortArray, count: Int, rate: Int, startSample: Long) {
+            fun piece(pcm: ShortArray, count: Int, rate: Int, startSample: Long, logicalCount: Int = count) {
                 if (op.cancelled) throw InterruptedException()
                 val offsetMs = startSample * 1000 / rate
-                val lengthMs = count * 1000L / rate
+                val lengthMs = logicalCount * 1000L / rate
                 runOnUiThread {
                     if (active === op) screen.send(op.id, "re-progress",
                         JSONObject().put("ms", offsetMs + lengthMs).put("total", totalMs).put("phrases", entries.size).toString())
@@ -1028,9 +1031,32 @@ class MainActivity : Activity() {
                 for (i in 0 until count) energy += pcm[i].toDouble() * pcm[i]
                 if (count == 0 || 10 * kotlin.math.log10(energy / count / (32768.0 * 32768.0) + 1e-12) < -60) return
                 val audio = Resampler.to16k(pcm, count, rate)
-                val raw = recognize(path, src) { audio }.trim()
-                if (raw.isEmpty() || !SpeechFilter.plausible(raw, src, audio.size / 16_000.0)) return
-                val text = sentence(fixRecognized(raw, src))
+                val seconds = audio.size / 16_000.0
+                val cleaned = if (omni != null) {
+                    // 3-pass ROVER consensus on the already-loaded OmniASR model (raw, HP100, 0.95x speed).
+                    SherpaModels.warmOmnilingual(omni)
+                    val passes = mutableListOf<String>()
+                    fun addPass(rawPass: String) {
+                        val t = rawPass.trim()
+                        if (t.isNotEmpty() && SpeechFilter.plausible(t, src, seconds)) {
+                            passes.add(fixRecognized(t, src))
+                        }
+                    }
+                    addPass(SherpaModels.transcribeOmnilingual(omni, audio, applyHighPass = false))
+                    if (op.cancelled) throw InterruptedException()
+                    addPass(SherpaModels.transcribeOmnilingual(omni, audio, applyHighPass = true))
+                    if (op.cancelled) throw InterruptedException()
+                    addPass(SherpaModels.transcribeOmnilingual(omni, Resampler.stretch(audio, 1.05), applyHighPass = null))
+                    AsrRover.fuse(passes, src)
+                } else {
+                    val raw = recognize(path, src) { audio }.trim()
+                    if (raw.isEmpty() || !SpeechFilter.plausible(raw, src, seconds)) "" else fixRecognized(raw, src)
+                }
+                if (cleaned.isEmpty()) return
+                val deduped = SpeechFilter.dedupeOverlap(prevRecognized, cleaned)
+                prevRecognized = cleaned
+                if (deduped.isEmpty()) return
+                val text = sentence(deduped)
                 val translation = translator().translate(text, src, dst, beam = !fastTranslation, viaEnglish = via).trim()
                 if (translation.isEmpty()) return
                 val entry = JSONObject().put("at", startedAt + offsetMs).put("from", code(src)).put("to", code(dst))
@@ -1042,6 +1068,7 @@ class MainActivity : Activity() {
             Recordings.decode(file) { block, count, rate ->
                 if (op.cancelled) return@decode false
                 if (windowRate == 0) { windowRate = rate; window = ShortArray(13 * rate) }
+                val overlap = (rate * 45) / 100 // 450 ms tail overlap prevents slicing boundary words in half
                 var used = 0
                 while (used < count) {
                     val take = minOf(count - used, window.size - filled)
@@ -1050,7 +1077,8 @@ class MainActivity : Activity() {
                     used += take
                     if (filled >= 12 * rate) {
                         val at = SpeechTrim.findPauseCut(window, filled, rate, minSec = 6, maxSec = 12)
-                        piece(window, at, rate, consumed)
+                        val endWithOverlap = minOf(filled, at + overlap)
+                        piece(window, endWithOverlap, rate, consumed, logicalCount = at)
                         System.arraycopy(window, at, window, 0, filled - at)
                         filled -= at
                         consumed += at

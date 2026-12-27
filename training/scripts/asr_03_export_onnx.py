@@ -246,6 +246,20 @@ _OMNI_OPIC = re.compile(rf"{_LETTER_START}(zveku|neku|ku|mu|pa)?opic{_LETTER_END
 _OMNI_RASIA = re.compile(rf"{_LETTER_START}(zveku|neku|ku|mu|pa)?rasia{_LETTER_END}", re.IGNORECASE)
 _OMNI_MO_PLACE = re.compile(rf"{_LETTER_START}mo(harare|rusape|kadoma|zimbabwe){_LETTER_END}", re.IGNORECASE)
 _OMNI_KUKO_PLACE = re.compile(rf"{_LETTER_START}kuko(harare|rusape|kadoma|opc){_LETTER_END}", re.IGNORECASE)
+_NDOBVA_PREF = re.compile(rf"{_LETTER_START}(?:ndopva|ndopfa|nopva|dopva)(?=[a-z]{{4,}}|{_LETTER_END})", re.IGNORECASE)
+_BAKERY_PHON = re.compile(rf"{_LETTER_START}(zveku|neku|ku|mu|pa)?(?:bekari|bhekari){_LETTER_END}", re.IGNORECASE)
+_BOARDING_SCHOOL = re.compile(rf"{_LETTER_START}(?:boading|bodin)\s+(?:school|schuol){_LETTER_END}", re.IGNORECASE)
+_BOARDING_ONLY = re.compile(rf"{_LETTER_START}boading{_LETTER_END}", re.IGNORECASE)
+_KILOMETRES_PHON = re.compile(rf"{_LETTER_START}(?:kilomiters|kilomitas|kilomites){_LETTER_END}", re.IGNORECASE)
+_DIFFERENTI_PHON = re.compile(rf"{_LETTER_START}differenti{_LETTER_END}", re.IGNORECASE)
+_KWARISAPE_PHON = re.compile(rf"{_LETTER_START}kwarisap[ei]{_LETTER_END}", re.IGNORECASE)
+_MAKUSENISENI_PHON = re.compile(rf"{_LETTER_START}makuseniseni{_LETTER_END}", re.IGNORECASE)
+_BHURURU_PHON = re.compile(rf"{_LETTER_START}bhuru\s+rwangu{_LETTER_END}", re.IGNORECASE)
+_MONTHS_PHON = re.compile(
+    rf"{_LETTER_START}(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:monsi|mons|monz|manzi|manz){_LETTER_END}",
+    re.IGNORECASE,
+)
+_MULTI_SPACE = re.compile(r" {2,}")
 _LOCATIVE_CHAKARI_RE = re.compile(rf"{_LETTER_START}(zveku|neku|ku|mu|pa)chakare{_LETTER_END}", re.IGNORECASE)
 _SHONGLISH_PROCLITIC_RE = re.compile(
     rf"{_LETTER_START}(zveku|neku|ku|mu|pa|ne|na|zve|dze|ve|we|ye|che|re)("
@@ -267,8 +281,108 @@ _SHONA_PROPER_RE = re.compile(
 )
 
 
-def fix_shona(text: str) -> str:
-    """Точный порт SpeechFilter.fixShona() из Android-приложения ShonaVoice v1.16.0."""
+_LEXICON_CACHE: tuple[dict[str, int], set[str]] | None = None
+_FORBIDDEN_FIRST = {
+    "ne", "na", "ku", "mu", "pa", "va", "wa", "ra", "za", "ka", "ta", "sa", "ha", "ma", "ya",
+    "che", "kwe", "zve", "dze", "ve", "we", "ye", "re", "se", "kune", "zvino", "riri", "wachi",
+    "dzino", "zvaka", "dzaka", "vaka", "taka", "ndaka", "aka", "kwa", "kwema", "muma", "pama",
+    "kuma", "nezve", "mune", "zvine",
+}
+_INTRODUCERS = ("ndinonzi", "anonzi", "vanonzi", "kunonzi", "chinonzi", "zvinonzi", "munonzi")
+_NUM_WORDS = {
+    "0": "zero", "1": "one", "2": "two", "3": "three", "4": "four",
+    "5": "five", "6": "six", "7": "seven", "8": "eight", "9": "nine", "10": "ten",
+}
+
+
+def load_shona_lexicon(path: Path | None = None) -> tuple[dict[str, int], set[str]]:
+    """Загружает app/src/main/resources/asr_language/sna_words.tsv (зеркало ShonaLexicon.kt)."""
+    global _LEXICON_CACHE
+    if path is None and _LEXICON_CACHE is not None:
+        return _LEXICON_CACHE
+    candidates = [path] if path is not None else [
+        SCRIPT_DIR.parents[1] / "app" / "src" / "main" / "resources" / "asr_language" / "sna_words.tsv",
+        Path.cwd() / "ShonaVoice" / "app" / "src" / "main" / "resources" / "asr_language" / "sna_words.tsv",
+        Path("/mnt/f/Projects/02 Личное/08 Переводчик Шона/app/src/main/resources/asr_language/sna_words.tsv"),
+    ]
+    freqs: dict[str, int] = {}
+    english: set[str] = set()
+    for p in candidates:
+        if p and p.is_file():
+            with p.open("r", encoding="utf-8") as fin:
+                for line in fin:
+                    parts = line.rstrip("\n").split("\t")
+                    if len(parts) >= 2 and parts[0]:
+                        try:
+                            f = int(parts[1])
+                        except ValueError:
+                            continue
+                        if f > 0:
+                            freqs[parts[0]] = f
+                            if len(parts) >= 3 and parts[2] == "e":
+                                english.add(parts[0])
+            break
+    if path is None:
+        _LEXICON_CACHE = (freqs, english)
+    return freqs, english
+
+
+def split_word_shona(word: str, freqs: dict[str, int], english: set[str]) -> str:
+    n = len(word)
+    if n < 10 or not word.isascii() or not word.islower() or not word.isalpha():
+        return word
+    if not freqs or word in freqs:
+        return word
+    for intro in _INTRODUCERS:
+        if word.startswith(intro) and n - len(intro) >= 4:
+            return f"{intro} {word[len(intro):]}"
+    best_sc = float("-inf")
+    best_cut = -1
+    for k in range(3, n - 1):
+        left = word[:k]
+        if left in _FORBIDDEN_FIRST:
+            continue
+        fl = freqs.get(left, 0)
+        if fl < 150:
+            continue
+        right = word[k:]
+        fr = freqs.get(right, 0)
+        if right in english and len(right) >= 5 and fl >= 150 and len(left) >= 3:
+            sc = math.log(fl) + math.log(max(1, fr)) + 4.0
+        elif fl >= 200 and fr >= 200 and len(left) >= 4 and len(right) >= 3:
+            sc = math.log(fl) + math.log(fr)
+        elif fl >= 400 and len(left) >= 8 and right in ("na", "ne"):
+            sc = math.log(fl) + 3.0
+        else:
+            continue
+        if sc > best_sc:
+            best_sc = sc
+            best_cut = k
+    return f"{word[:best_cut]} {word[best_cut:]}" if best_cut > 0 else word
+
+
+def split_glued_shona(text: str) -> str:
+    trimmed = text.strip()
+    if not trimmed:
+        return trimmed
+    freqs, english = load_shona_lexicon()
+    if not freqs:
+        return trimmed
+    return " ".join(split_word_shona(tok, freqs, english) for tok in trimmed.split())
+
+
+def _apply_proper_nouns(text: str) -> str:
+    def _repl(m: re.Match) -> str:
+        raw_prefix = m.group(1) or ""
+        prefix = raw_prefix[:2] if raw_prefix.lower() == "kuku" else raw_prefix
+        stem = m.group(2).lower()
+        return prefix + _SHONA_PROPER_NOUNS.get(stem, m.group(2))
+
+    return _SHONA_PROPER_RE.sub(_repl, text)
+
+
+def fix_shona(text: str, use_lexicon: bool = True, use_v18_phonetic: bool = True) -> str:
+    """Точный порт SpeechFilter.fixShona() из Android-приложения ShonaVoice v1.18.0."""
     result = _LETTER_DIGIT_SPLIT.sub(" ", text)
     result = _DIGIT_LETTER_SPLIT.sub(" ", result)
     result = _OMNI_TWO.sub("two", result)
@@ -285,19 +399,220 @@ def fix_shona(text: str) -> str:
     result = _GREAT_IN_SCHOOL_GRADE.sub(lambda m: f"{m.group(1)} grade", result)
     result = _BROKEN_TEN_BEFORE_UNIT.sub("10", result)
     result = _KM_AFTER_DIGIT.sub(lambda m: f"{m.group(1)} km", result)
+    if use_v18_phonetic:
+        result = _NDOBVA_PREF.sub("ndobva ", result)
+        result = _BAKERY_PHON.sub(lambda m: f"{m.group(1) + ' ' if m.group(1) else ''}bakery", result)
+        result = _BOARDING_SCHOOL.sub("boarding school", result)
+        result = _BOARDING_ONLY.sub("boarding", result)
+        result = _KILOMETRES_PHON.sub("kilometres", result)
+        result = _DIFFERENTI_PHON.sub("different", result)
+        result = _KWARISAPE_PHON.sub("kwaRusape", result)
+        result = _MAKUSENISENI_PHON.sub("makuseni-seni", result)
+        result = _BHURURU_PHON.sub("bhururu wangu", result)
+        result = _MONTHS_PHON.sub(lambda m: f"{m.group(1)} months", result)
+        result = _MULTI_SPACE.sub(" ", result).strip()
     result = _LOCATIVE_CHAKARI_RE.sub(lambda m: f"{m.group(1)}Chakari", result)
     result = _SHONGLISH_PROCLITIC_RE.sub(
         lambda m: f"{m.group(1)} {'WhatsApp' if m.group(2).lower() == 'whatsapp' else m.group(2)}",
         result,
     )
+    result = _apply_proper_nouns(result)
+    if use_lexicon:
+        result = split_glued_shona(result)
+        result = _apply_proper_nouns(result)
+    return result
 
-    def _repl(m: re.Match) -> str:
-        raw_prefix = m.group(1) or ""
-        prefix = raw_prefix[:2] if raw_prefix.lower() == "kuku" else raw_prefix
-        stem = m.group(2).lower()
-        return prefix + _SHONA_PROPER_NOUNS.get(stem, m.group(2))
 
-    return _SHONA_PROPER_RE.sub(_repl, result)
+def _norm_num(token: str) -> str:
+    lw = "".join(c.lower() for c in token if c.isascii() and c.isalnum())
+    return _NUM_WORDS.get(lw, lw)
+
+
+def _lev_sim(a: str, b: str) -> float:
+    if a == b:
+        return 1.0
+    if not a or not b:
+        return 0.0
+    n, m = len(a), len(b)
+    dp = list(range(m + 1))
+    for i in range(1, n + 1):
+        prev = dp[0]
+        dp[0] = i
+        for j in range(1, m + 1):
+            cur = dp[j]
+            dp[j] = prev if a[i - 1] == b[j - 1] else 1 + min(prev, dp[j], dp[j - 1])
+            prev = cur
+    return 1.0 - dp[m] / max(n, m)
+
+
+def _word_score(token: str, freqs: dict[str, int]) -> float:
+    lw = "".join(c.lower() for c in token if c.isascii() and c.isalnum())
+    if not lw:
+        return -10.0
+    if lw.isdigit():
+        return 7.5
+    f = freqs.get(lw, 0)
+    if f > 0:
+        return math.log(f + 1.0) + 3.0
+    if any(c.isupper() for c in token):
+        return 7.0
+    return -1.5
+
+
+def _prefer_form(a: str, b: str) -> str:
+    if a.isalpha() != b.isalpha() and _norm_num(a) == _norm_num(b):
+        return a if a.isalpha() else b
+    au = sum(1 for c in a if c.isupper())
+    bu = sum(1 for c in b if c.isupper())
+    if au != bu:
+        return a if au > bu else b
+    return a
+
+
+def _align_to_backbone(base: list[str], other: list[str]):
+    n, m = len(base), len(other)
+    indel = 0.85
+    dp = [[0.0] * (m + 1) for _ in range(n + 1)]
+    bt = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        dp[i][0] = i * indel; bt[i][0] = 1
+    for j in range(1, m + 1):
+        dp[0][j] = j * indel; bt[0][j] = 2
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            best = dp[i - 1][j - 1] + (1.0 - _lev_sim(_norm_num(base[i - 1]), _norm_num(other[j - 1])))
+            op = 0
+            if dp[i - 1][j] + indel < best:
+                best = dp[i - 1][j] + indel; op = 1
+            if dp[i][j - 1] + indel < best:
+                best = dp[i][j - 1] + indel; op = 2
+            dp[i][j] = best; bt[i][j] = op
+    matched = [None] * n
+    insertions = [[] for _ in range(n + 1)]
+    i, j = n, m
+    while i > 0 or j > 0:
+        op = bt[i][j]
+        if op == 0:
+            matched[i - 1] = other[j - 1]; i -= 1; j -= 1
+        elif op == 1:
+            i -= 1
+        else:
+            insertions[i].append(other[j - 1]); j -= 1
+    for lst in insertions:
+        lst.reverse()
+    return matched, insertions
+
+
+def _append_nodup(out: list[str], tok: str):
+    if out and _norm_num(out[-1]) == _norm_num(tok):
+        return
+    out.append(tok)
+
+
+def _rover_two(w1: list[str], w2: list[str], freqs: dict[str, int]) -> str:
+    matched, insertions = _align_to_backbone(w1, w2)
+    out: list[str] = []
+    for i in range(len(w1) + 1):
+        for ins in insertions[i]:
+            if len(ins) >= 2 and _word_score(ins, freqs) >= 4.0:
+                _append_nodup(out, ins)
+        if i < len(w1):
+            a, b = w1[i], matched[i]
+            if b is not None:
+                chosen = _prefer_form(a, b) if _norm_num(a) == _norm_num(b) else (
+                    a if _word_score(a, freqs) >= _word_score(b, freqs) else b
+                )
+                _append_nodup(out, chosen)
+            elif len(a) >= 2 and _word_score(a, freqs) >= 4.0:
+                _append_nodup(out, a)
+    return " ".join(out)
+
+
+def rover_fuse(hypotheses: list[str]) -> str:
+    """Точный порт AsrRover.fuse() для шона (2 или 3 прогона OmniASR)."""
+    clean = [h.strip() for h in hypotheses if h and h.strip()]
+    if not clean:
+        return ""
+    if len(clean) == 1:
+        return clean[0]
+    toks = [h.split() for h in clean if h.split()]
+    if len(toks) <= 1:
+        return " ".join(toks[0]) if toks else ""
+    freqs, _ = load_shona_lexicon()
+    if len(toks) == 2:
+        return _rover_two(toks[0], toks[1], freqs)
+    hyps = toks[:3]
+    med_len = sorted(len(h) for h in hyps)[len(hyps) // 2]
+    base_idx = max(
+        range(len(hyps)),
+        key=lambda idx: sum(_word_score(t, freqs) for t in hyps[idx]) / max(1, len(hyps[idx])) - abs(len(hyps[idx]) - med_len) * 0.15,
+    )
+    base = hyps[base_idx]
+    aligns = [_align_to_backbone(base, hyps[k]) for k in range(len(hyps)) if k != base_idx]
+    out: list[str] = []
+    for i in range(len(base) + 1):
+        gaps = [ins[i] for _, ins in aligns if ins[i]]
+        if len(gaps) >= 2:
+            for tok in _rover_two(gaps[0], gaps[1], freqs).split():
+                _append_nodup(out, tok)
+        if i < len(base):
+            votes = [base[i]] + [m[i] for m, _ in aligns if m[i] is not None]
+            if len(votes) >= 2:
+                groups: dict[str, list[str]] = {}
+                for v in votes:
+                    groups.setdefault(_norm_num(v), []).append(v)
+                maj = max(groups.values(), key=len)
+                if len(maj) >= 2:
+                    chosen = maj[0]
+                    for x in maj[1:]:
+                        chosen = _prefer_form(chosen, x)
+                else:
+                    chosen = max(votes, key=lambda v: _word_score(v, freqs))
+                _append_nodup(out, chosen)
+            elif _word_score(base[i], freqs) >= 7.0:
+                _append_nodup(out, base[i])
+    return " ".join(out)
+
+
+def dedupe_overlap(previous: str, current: str) -> str:
+    """Точный порт SpeechFilter.dedupeOverlap()."""
+    pw = previous.strip().split()
+    cw = current.strip().split()
+    if not pw or len(cw) <= 1:
+        return current.strip()
+    max_k = min(3, len(pw), len(cw) - 1)
+    for k in range(max_k, 0, -1):
+        ok = True
+        for j in range(k):
+            a = "".join(c.lower() for c in pw[len(pw) - k + j] if c.isalnum())
+            b = "".join(c.lower() for c in cw[j] if c.isalnum())
+            if not a or not b:
+                ok = False; break
+            if a != b and not (len(a) >= 4 and len(b) >= 4 and _lev_sim(a, b) >= 0.80):
+                ok = False; break
+        if ok:
+            return " ".join(cw[k:])
+    return current.strip()
+
+
+def rumble_ratio(audio: np.ndarray, sr: int = SAMPLE_RATE) -> float:
+    """Точный порт SpeechTrim.rumbleRatio() — доля энергии ниже 100 Гц."""
+    x = np.asarray(audio, dtype=np.float64)
+    if x.size < 64:
+        return 0.0
+    x = x - float(np.mean(x))
+    tot = float(np.mean(x * x))
+    if tot < 1e-10:
+        return 0.0
+    try:
+        from scipy.signal import butter, lfilter
+
+        b, a = butter(2, 100.0, btype="highpass", fs=sr)
+        y = lfilter(b, a, x)
+        hp_e = float(np.mean(y * y))
+        return max(0.0, min(1.0, 1.0 - hp_e / tot))
+    except Exception:
+        return 0.0
 
 
 # ---------------------------------------------------------------------------

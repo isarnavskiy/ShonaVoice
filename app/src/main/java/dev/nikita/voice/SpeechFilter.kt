@@ -71,6 +71,20 @@ internal object SpeechFilter {
     private val omniRasiaRegex = Regex("(?i)${START}(zveku|neku|ku|mu|pa)?rasia$END")
     private val omniMoPlaceRegex = Regex("(?i)${START}mo(harare|rusape|kadoma|zimbabwe)$END")
     private val omniKukoPlaceRegex = Regex("(?i)${START}kuko(harare|rusape|kadoma|opc)$END")
+    // Zero-collision phonetic repairs verified against 404k secular Shona corpus words.
+    private val ndobvaPrefixRegex = Regex("(?i)${START}(?:ndopva|ndopfa|nopva|dopva)(?=[a-z]{4,}|$END)")
+    private val bakeryPhoneticRegex = Regex("(?i)${START}(zveku|neku|ku|mu|pa)?(?:bekari|bhekari)$END")
+    private val boardingSchoolRegex = Regex("(?i)${START}(?:boading|bodin)\\s+(?:school|schuol)$END")
+    private val boardingOnlyRegex = Regex("(?i)${START}boading$END")
+    private val kilometresPhoneticRegex = Regex("(?i)${START}(?:kilomiters|kilomitas|kilomites)$END")
+    private val differentiPhoneticRegex = Regex("(?i)${START}differenti$END")
+    private val kwaRusapePhoneticRegex = Regex("(?i)${START}kwarisap[ei]$END")
+    private val makuseniSeniRegex = Regex("(?i)${START}makuseniseni$END")
+    private val bhururuPhoneticRegex = Regex("(?i)${START}bhuru\\s+rwangu$END")
+    private val monthsPhoneticRegex = Regex(
+        "(?i)(?<![\\p{L}])(\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\s+(?:monsi|mons|monz|manzi|manz)$END"
+    )
+    private val multiSpaceRegex = Regex(" {2,}")
 
     /** Full Shona simple and compound locative/associative prefixes (longest first). */
     private const val SHONA_PREFIXES =
@@ -234,11 +248,12 @@ internal object SpeechFilter {
 
     /**
      * Cleans lowercase ASR output on Shona (OmniASR and MMS): separates glued digits (grad5 -> grade 5,
-     * 10km -> 10 km), repairs OmniASR digit-word splits and phonetic slips (2 wo -> two, 5 ive -> five,
-     * kuopic -> kuOPC, kurasia -> kuRussia, moharare -> muHarare, kukoharare -> kuHarare), splits Shona
-     * proclitics glued to English Shonglish words (nelife -> ne life), repairs unambiguous grade/unit
-     * slips (grad six -> grade six, t 0 km -> 10 km) and restores casing on Zimbabwean cities, countries
-     * and institutions (zvekukadoma -> zvekuKadoma, kukuopc -> kuOPC).
+     * 10km -> 10 km), repairs OmniASR digit-word splits and zero-collision phonetic slips (2 wo -> two,
+     * 5 ive -> five, kuopic -> kuOPC, kurasia -> kuRussia, ndopva... -> ndobva ..., bekari -> bakery,
+     * boading school -> boarding school, two monsi -> two months), splits Shona proclitics glued to
+     * English Shonglish words (nelife -> ne life), splits long glued OOV words via [ShonaLexicon]
+     * (makoreanokwana -> makore anokwana, kukadomauko -> kuKadoma uko, iridifferent -> iri different),
+     * and restores casing on Zimbabwean cities, countries and institutions.
      */
     fun fixShona(text: String): String {
         var result = letterDigitSplit.replace(text, " ")
@@ -257,19 +272,79 @@ internal object SpeechFilter {
         result = greatInSchoolGrade.replace(result) { match -> "${match.groupValues[1]} grade" }
         result = brokenTenBeforeUnit.replace(result) { "10" }
         result = kmAfterDigit.replace(result) { match -> "${match.groupValues[1]} km" }
+        result = ndobvaPrefixRegex.replace(result) { "ndobva " }
+        result = bakeryPhoneticRegex.replace(result) { match ->
+            val p = match.groupValues[1]
+            if (p.isNotEmpty()) "$p bakery" else "bakery"
+        }
+        result = boardingSchoolRegex.replace(result) { "boarding school" }
+        result = boardingOnlyRegex.replace(result) { "boarding" }
+        result = kilometresPhoneticRegex.replace(result) { "kilometres" }
+        result = differentiPhoneticRegex.replace(result) { "different" }
+        result = kwaRusapePhoneticRegex.replace(result) { "kwaRusape" }
+        result = makuseniSeniRegex.replace(result) { "makuseni-seni" }
+        result = bhururuPhoneticRegex.replace(result) { "bhururu wangu" }
+        result = monthsPhoneticRegex.replace(result) { match -> "${match.groupValues[1]} months" }
+        result = multiSpaceRegex.replace(result, " ").trim()
         result = locativeChakariRegex.replace(result) { match -> "${match.groupValues[1]}Chakari" }
         result = shonglishProcliticRegex.replace(result) { match ->
             val word = if (match.groupValues[2].equals("whatsapp", ignoreCase = true)) "WhatsApp" else match.groupValues[2]
             "${match.groupValues[1]} $word"
         }
-        result = shonaProperRegex.replace(result) { match ->
+        result = applyProperNouns(result)
+        result = ShonaLexicon.splitGlued(result)
+        result = applyProperNouns(result)
+        return result
+    }
+
+    private fun applyProperNouns(text: String): String =
+        shonaProperRegex.replace(text) { match ->
             val rawPrefix = match.groupValues[1]
             val prefix = if (rawPrefix.equals("kuku", ignoreCase = true)) rawPrefix.take(2) else rawPrefix
             val stem = match.groupValues[2].lowercase()
             val proper = shonaProperNouns[stem] ?: match.groupValues[2]
             prefix + proper
         }
-        return result
+
+    /**
+     * Removes 1..3 overlapping boundary words at the start of [current] when they repeat the end of
+     * [previous] (caused by the 450 ms chunk overlap in [MainActivity.retranslate]).
+     */
+    fun dedupeOverlap(previous: String, current: String): String {
+        val prevWords = previous.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val curWords = current.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (prevWords.isEmpty() || curWords.size <= 1) return current.trim()
+        val maxK = minOf(3, prevWords.size, curWords.size - 1)
+        for (k in maxK downTo 1) {
+            var allMatch = true
+            for (j in 0 until k) {
+                val a = prevWords[prevWords.size - k + j].lowercase().filter { it.isLetterOrDigit() }
+                val b = curWords[j].lowercase().filter { it.isLetterOrDigit() }
+                if (a.isEmpty() || b.isEmpty()) { allMatch = false; break }
+                if (a != b && !(a.length >= 4 && b.length >= 4 && levenshteinSim(a, b) >= 0.80)) {
+                    allMatch = false
+                    break
+                }
+            }
+            if (allMatch) return curWords.drop(k).joinToString(" ")
+        }
+        return current.trim()
+    }
+
+    private fun levenshteinSim(a: String, b: String): Double {
+        val n = a.length
+        val m = b.length
+        val dp = IntArray(m + 1) { it }
+        for (i in 1..n) {
+            var prev = dp[0]
+            dp[0] = i
+            for (j in 1..m) {
+                val cur = dp[j]
+                dp[j] = if (a[i - 1] == b[j - 1]) prev else 1 + minOf(prev, dp[j], dp[j - 1])
+                prev = cur
+            }
+        }
+        return 1.0 - dp[m].toDouble() / maxOf(n, m)
     }
 
     private data class GlossaryRule(val regex: Regex, val replacement: String, val keepPrefix: Boolean, val length: Int)

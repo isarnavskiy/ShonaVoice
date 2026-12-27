@@ -65,6 +65,44 @@ internal object SpeechTrim {
         return out
     }
 
+    /**
+     * Estimates the share of signal energy below 100 Hz (car engine, road, wind or mic-handling rumble).
+     * Clean indoor speech is typically <0.10; noisy car or wind recordings exceed 0.20..0.80.
+     */
+    fun rumbleRatio(audio: FloatArray, rate: Int = 16_000): Double {
+        val n = audio.size
+        if (n < 64) return 0.0
+        var mean = 0.0
+        for (v in audio) mean += v
+        mean /= n
+
+        val w0 = 2.0 * PI * 100.0 / rate
+        val cosW0 = cos(w0)
+        val alpha = sin(w0) / (2.0 * 0.7071067811865476)
+        val a0 = 1.0 + alpha
+        val b0 = ((1.0 + cosW0) / 2.0) / a0
+        val b1 = (-(1.0 + cosW0)) / a0
+        val b2 = ((1.0 + cosW0) / 2.0) / a0
+        val a1 = (-2.0 * cosW0) / a0
+        val a2 = (1.0 - alpha) / a0
+
+        var totalEnergy = 0.0
+        var hpEnergy = 0.0
+        var x1 = 0.0; var x2 = 0.0; var y1 = 0.0; var y2 = 0.0
+        for (i in 0 until n) {
+            val x0 = audio[i] - mean
+            totalEnergy += x0 * x0
+            val y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            hpEnergy += y0 * y0
+            x2 = x1; x1 = x0; y2 = y1; y1 = y0
+        }
+        if (totalEnergy < 1e-10) return 0.0
+        return (1.0 - hpEnergy / totalEnergy).coerceIn(0.0, 1.0)
+    }
+
+    /** Applies the 100 Hz high-pass filter only when noticeable low-frequency rumble is actually present. */
+    fun shouldHighPass(audio: FloatArray, rate: Int = 16_000): Boolean = rumbleRatio(audio, rate) >= 0.18
+
     fun trim(audio: FloatArray): FloatArray {
         val frames = audio.size / FRAME
         if (frames < 2 * PAD_FRAMES + MIN_GAIN_FRAMES) return audio
