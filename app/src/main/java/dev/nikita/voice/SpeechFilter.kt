@@ -347,6 +347,45 @@ internal object SpeechFilter {
         return 1.0 - dp[m].toDouble() / maxOf(n, m)
     }
 
+    // Corpus-verified unambiguous English Shonglish cue words (zero native Shona collision).
+    private val shonglishCueWords = setOf(
+        "grade", "school", "boarding", "months", "month", "years", "year", "weeks", "week",
+        "minutes", "minute", "hours", "hour", "days", "kilometres", "kilometers", "kilometre",
+        "kilometer", "metres", "meters", "km", "bakery", "company", "perfect", "different",
+        "military", "academy", "university", "college", "hospital", "clinic", "office", "police",
+        "army", "business", "meeting", "manager", "director", "doctor", "teacher", "student",
+        "engineer", "mechanic", "factory", "government", "president", "minister", "project",
+        "contract", "phone", "whatsapp", "internet", "network", "battery", "charger", "ticket",
+        "passport", "visa", "document", "documents", "family", "brother", "sister", "problem",
+        "problems", "question", "answer", "money", "dollars", "dollar", "price", "market",
+        "station", "airport", "border", "church", "hotel", "restaurant", "village", "town",
+        "city", "country", "house", "home", "room", "road", "street", "bridge", "truck",
+        "from", "after", "before", "until", "because", "maybe", "actually", "already", "always",
+        "never", "really", "important", "possible", "difficult", "imagine", "life",
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "first", "second", "third", "fourth", "fifth", "sixth", "seventh",
+    )
+    private val asciiTokenRegex = Regex("[A-Za-z0-9]+")
+
+    /**
+     * True when a Shona utterance contains clear English Shonglish insertions (>=2 unambiguous
+     * English words, or >=1 English cue word alongside a number/digit). Used to route mixed
+     * Shonglish speech through English (sn -> en -> ru) while keeping pure Shona direct.
+     */
+    fun isShonglish(text: String): Boolean {
+        var hits = 0
+        var hasDigit = false
+        for (m in asciiTokenRegex.findAll(text)) {
+            val tok = m.value.lowercase()
+            if (tok.any { it in '0'..'9' }) hasDigit = true
+            if (tok in shonglishCueWords) {
+                hits++
+                if (hits >= 2) return true
+            }
+        }
+        return hits >= 1 && hasDigit
+    }
+
     private data class GlossaryRule(val regex: Regex, val replacement: String, val keepPrefix: Boolean, val length: Int)
     private val singleLatinWord = Regex("[A-Za-z][A-Za-z0-9'-]*")
     private val glossarySplit = Regex("\\s*(?:=|->)\\s*")

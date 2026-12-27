@@ -93,6 +93,15 @@ internal class DeviceBridge(private val activity: MainActivity) {
     /** User-defined names and replacement rules applied after ASR and before translation. */
     @JavascriptInterface fun glossaryRead(): String = activity.readGlossary()
     @JavascriptInterface fun glossarySave(text: String): Int = activity.saveGlossary(text)
+    /** Smart Shonglish auto-pivot toggle and optional Gemini online boost. */
+    @JavascriptInterface fun setAutoPivot(enabled: Boolean) { Variants.autoPivotShonglish = enabled }
+    @JavascriptInterface fun onlineStatus(): String = activity.onlineStatusJson()
+    @JavascriptInterface fun onlineSaveKey(key: String): String = activity.saveOnlineKey(key)
+    @JavascriptInterface fun setAutoOnline(enabled: Boolean) { MainActivity.autoOnline = enabled }
+    @JavascriptInterface fun enhanceOnline(id: Int, text: String, from: String, to: String, recording: String) =
+        activity.runOnUiThread { activity.enhanceOnline(id, text, from, to, recording) }
+    @JavascriptInterface fun retranslateOnline(id: Int, recording: String, from: String) =
+        activity.runOnUiThread { activity.retranslateOnline(id, recording, from) }
 }
 
 class MainActivity : Activity() {
@@ -112,6 +121,8 @@ class MainActivity : Activity() {
         @Volatile var fastTranslation = false
         /** Show what is being said, and its rough translation, before the phrase ends. */
         @Volatile var liveDrafts = true
+        /** Optional: when true and a Gemini key + internet are present, translate() tries Gemini first. */
+        @Volatile var autoOnline = false
     }
     private class Operation(val id: Int) {
         @Volatile var cancelled = false
@@ -555,21 +566,25 @@ class MainActivity : Activity() {
             val prepared = prepareText(text)
             val seen = mutableSetOf<String>()
             val found = JSONArray()
-            fun report(variants: List<String>, note: String) {
+            fun report(variants: List<String>, note: String, viaEnglish: Boolean = false) {
                 for (variant in variants) {
                     // Variants that differ only in punctuation or case are the same for the reader.
                     val key = variant.lowercase(java.util.Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
                     if (key.isEmpty() || !seen.add(key)) continue
-                    val item = JSONObject().put("text", variant).put("viaEnglish", false)
-                        .put("route", Variants.routeLabel(src, dst, false)).put("note", note).put("index", found.length())
+                    val item = JSONObject().put("text", variant).put("viaEnglish", viaEnglish)
+                        .put("route", Variants.routeLabel(src, dst, viaEnglish)).put("note", note).put("index", found.length())
                     found.put(item)
                     runOnUiThread { if (active === op) screen.send(op.id, "variant-result", item.toString()) }
                 }
             }
-            if (!op.cancelled) report(translator.variants(prepared, src, dst, false), "")
+            if (!op.cancelled) report(translator.variants(prepared, src, dst, false), "", viaEnglish = false)
+            // Also offer English-pivot variants for Shona -> Russian so mixed Shonglish phrases can be compared.
+            if (src == "sna" && dst == "rus" && !op.cancelled) {
+                report(translator.variants(prepared, src, dst, true), "", viaEnglish = true)
+            }
             // Recognized speech has no capital letter or final period; NLLB often translates a sentence better.
             val formal = sentence(prepared.trim())
-            if (formal != prepared.trim() && !op.cancelled) report(translator.variants(formal, src, dst, false), "как предложение")
+            if (formal != prepared.trim() && !op.cancelled) report(translator.variants(formal, src, dst, false), "как предложение", viaEnglish = false)
             JSONObject().put("count", found.length()).toString()
         }
     }
@@ -580,12 +595,25 @@ class MainActivity : Activity() {
             require(text.codePointCount(0, text.length) <= 2000 && text.isNotBlank()) { "Введите от 1 до 2000 символов." }
             val src = language(from)
             val dst = language(to)
+            val prepared = prepareText(text)
+            if (autoOnline && isNetworkConnected()) {
+                val key = readGeminiKey()
+                if (key.isNotEmpty()) {
+                    val online = runCatching { GeminiOnline.translateText(key, prepared, src, dst, readGlossary()) }
+                        .onFailure { Log.w("ShonaVoice", "Auto-online Gemini failed, falling back to NLLB", it) }
+                        .getOrNull()
+                    if (!online.isNullOrBlank()) {
+                        runOnUiThread { if (active === op) screen.send(op.id, "variant", "Gemini · онлайн") }
+                        return@work online
+                    }
+                }
+            }
             models()
             val translator = translator()
-            val via = Variants.viaEnglish(src, dst)
+            val via = Variants.viaEnglish(src, dst, prepared, fastTranslation)
             val label = translatorLabel() + " · " + Variants.routeLabel(src, dst, via)
             runOnUiThread { if (active === op) screen.send(op.id, "variant", label) }
-            translator.translate(prepareText(text), src, dst, beam = !fastTranslation, viaEnglish = via)
+            translator.translate(prepared, src, dst, beam = !fastTranslation, viaEnglish = via)
         }
     }
 
@@ -827,7 +855,7 @@ class MainActivity : Activity() {
                 runOnUiThread { if (active === op) screen.send(op.id, "live-draft", event.toString()) }
                 if (!current()) return@execute
                 // A quick single-candidate translation: the final one replaces it when the phrase ends.
-                val translation = translator().translate(text, src, dst, beam = false, viaEnglish = Variants.viaEnglish(src, dst)).trim()
+                val translation = translator().translate(text, src, dst, beam = false, viaEnglish = false).trim()
                 if (translation.isEmpty() || capture.phrasesDone() != chunk || op.cancelled) return@execute
                 event.put("translation", translation)
                 runOnUiThread { if (active === op) screen.send(op.id, "live-draft", event.toString()) }
@@ -896,9 +924,9 @@ class MainActivity : Activity() {
                 // The recognizer gives no punctuation. Each phrase ends at a pause, so it becomes a sentence:
                 // run-on input makes the translator merge or skip whole phrases.
                 val sentences = texts.map(::sentence)
-                val via = Variants.viaEnglish(src, dst)
-                val variant = translatorLabel() + " · " + Variants.routeLabel(src, dst, via) + " · " + recognizerLabel(src)
                 val text = sentences.joinToString(" ")
+                val via = Variants.viaEnglish(src, dst, text, fastTranslation)
+                val variant = translatorLabel() + " · " + Variants.routeLabel(src, dst, via) + " · " + recognizerLabel(src)
                 // The recognized text shows at once; the translation follows sentence by sentence.
                 val heard = JSONObject().put("seq", seq).put("source", text)
                 runOnUiThread { if (active === op) screen.send(op.id, "live-source", heard.toString()) }
@@ -960,6 +988,117 @@ class MainActivity : Activity() {
         return SpeechFilter.setGlossary(clamped)
     }
 
+    private fun geminiKeyFile(): File = File(filesDir, "gemini_key.txt")
+
+    internal fun readGeminiKey(): String = runCatching {
+        geminiKeyFile().takeIf { it.isFile }?.readText(Charsets.UTF_8)?.trim() ?: ""
+    }.getOrDefault("")
+
+    @Synchronized
+    internal fun saveOnlineKey(raw: String): String {
+        val clean = raw.trim().take(256)
+        runCatching {
+            val target = geminiKeyFile()
+            if (clean.isEmpty()) {
+                target.delete()
+            } else {
+                val tmp = File(filesDir, "gemini_key.txt.tmp")
+                tmp.writeText(clean, Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.delete()
+                    tmp.renameTo(target)
+                }
+            }
+        }.onFailure { Log.w("ShonaVoice", "Gemini key save failed", it) }
+        return onlineStatusJson()
+    }
+
+    internal fun onlineStatusJson(): String {
+        val key = readGeminiKey()
+        val masked = if (key.length > 8) "${key.take(4)}…${key.takeLast(4)}" else if (key.isNotEmpty()) "••••" else ""
+        return JSONObject()
+            .put("hasKey", key.isNotEmpty())
+            .put("masked", masked)
+            .put("autoOnline", autoOnline)
+            .put("model", GeminiOnline.MODEL)
+            .toString()
+    }
+
+    private fun isNetworkConnected(): Boolean {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    internal fun enhanceOnline(id: Int, text: String, from: String, to: String, recording: String) {
+        val op = newOperation(id) ?: return
+        work(op, "online_enhance") {
+            val key = readGeminiKey()
+            check(key.isNotEmpty()) { "Сначала добавьте API-ключ Gemini в настройках." }
+            check(isNetworkConnected()) { "Нет подключения к интернету. Используйте оффлайн-перевод." }
+            val src = language(from)
+            val dst = language(to)
+            val glossary = readGlossary()
+            val audioFile = recording.takeIf { it.isNotBlank() }?.let { recordings.file(it) }
+            val (finalSource, finalTranslation, label) = if (audioFile != null && audioFile.isFile) {
+                val (s, t) = GeminiOnline.enhanceAudio(key, audioFile, text, src, dst, glossary)
+                Triple(s, t, "Gemini · онлайн · по аудио")
+            } else {
+                require(text.isNotBlank()) { "Нет текста для перевода." }
+                val t = GeminiOnline.translateText(key, prepareText(text), src, dst, glossary)
+                Triple(text.trim(), t, "Gemini · онлайн")
+            }
+            JSONObject()
+                .put("source", finalSource)
+                .put("translation", finalTranslation)
+                .put("variant", label)
+                .toString()
+        }
+    }
+
+    internal fun retranslateOnline(id: Int, recording: String, from: String) {
+        val op = newOperation(id) ?: return
+        player.stop()
+        work(op, "retranslate_online") {
+            val key = readGeminiKey()
+            check(key.isNotEmpty()) { "Сначала добавьте API-ключ Gemini в настройках." }
+            check(isNetworkConnected()) { "Нет подключения к интернету. Используйте оффлайн-перевод." }
+            val meta = checkNotNull(recordings.meta(recording)) { "Запись не найдена." }
+            val file = checkNotNull(recordings.file(recording)) { "Файл записи не найден." }
+            if (from == "ru" || from == "sn") recordings.setDirection(recording, from, if (from == "ru") "sn" else "ru")
+            val fixed = checkNotNull(recordings.meta(recording))
+            val src = language(fixed.optString("from").ifBlank { "sn" })
+            val dst = language(fixed.optString("to").ifBlank { if (src == "sna") "ru" else "sn" })
+            require(src != dst) { "У записи нет направления перевода." }
+            val totalMs = meta.optLong("ms", 10_000L)
+            val mode = if (meta.optString("mode") == "voice") "voice" else "live"
+            val startedAt = meta.optLong("at", System.currentTimeMillis())
+            val variant = "Gemini · онлайн · по аудио"
+            val phrases = GeminiOnline.transcribeRecording(key, file, totalMs, src, dst, readGlossary())
+            val entries = mutableListOf<JSONObject>()
+            for (p in phrases) {
+                if (op.cancelled) throw InterruptedException()
+                val entry = JSONObject()
+                    .put("at", startedAt + p.offsetMs)
+                    .put("from", code(src))
+                    .put("to", code(dst))
+                    .put("source", p.source)
+                    .put("translation", p.translation)
+                    .put("mode", mode)
+                    .put("variant", variant)
+                    .put("recording", recording)
+                    .put("offsetMs", p.offsetMs)
+                    .put("lengthMs", p.lengthMs)
+                entries.add(entry)
+                runOnUiThread { if (active === op) screen.send(op.id, "re-phrase", entry.toString()) }
+            }
+            check(entries.isNotEmpty()) { "В записи не удалось разобрать речь." }
+            journal.replaceRecording(recording, entries)
+            JSONObject().put("phrases", entries.size).toString()
+        }
+    }
+
     private fun prepareText(text: String): String {
         val fixed = SpeechFilter.applyGlossary(text)
         return if (fixed.isNotBlank() && fixed.codePointCount(0, fixed.length) <= 2000) fixed else text
@@ -1004,10 +1143,7 @@ class MainActivity : Activity() {
             require(src != dst) { "У записи нет направления перевода." }
             val path = models()
             val omni = if (src == "sna") omniShonaModel() else null
-            val via = Variants.viaEnglish(src, dst)
-            val asrTag = if (omni != null) "OmniASR ×3" else recognizerLabel(src)
-            val variant = translatorLabel() + " · " + Variants.routeLabel(src, dst, via) + " · " +
-                asrTag + " · по записи"
+            val asrTag = if (omni != null) "OmniASR ×2" else recognizerLabel(src)
             val totalMs = meta.optLong("ms")
             // A voice phrase stays a voice phrase in the journal; a talk keeps its phrases grouped.
             val mode = if (meta.optString("mode") == "voice") "voice" else "live"
@@ -1033,7 +1169,7 @@ class MainActivity : Activity() {
                 val audio = Resampler.to16k(pcm, count, rate)
                 val seconds = audio.size / 16_000.0
                 val cleaned = if (omni != null) {
-                    // 3-pass ROVER consensus on the already-loaded OmniASR model (raw, HP100, 0.95x speed).
+                    // 2-pass ROVER consensus (raw + HP100): benchmark-proven 44.56% WER and 1.5x faster than 3-pass.
                     SherpaModels.warmOmnilingual(omni)
                     val passes = mutableListOf<String>()
                     fun addPass(rawPass: String) {
@@ -1045,8 +1181,6 @@ class MainActivity : Activity() {
                     addPass(SherpaModels.transcribeOmnilingual(omni, audio, applyHighPass = false))
                     if (op.cancelled) throw InterruptedException()
                     addPass(SherpaModels.transcribeOmnilingual(omni, audio, applyHighPass = true))
-                    if (op.cancelled) throw InterruptedException()
-                    addPass(SherpaModels.transcribeOmnilingual(omni, Resampler.stretch(audio, 1.05), applyHighPass = null))
                     AsrRover.fuse(passes, src)
                 } else {
                     val raw = recognize(path, src) { audio }.trim()
@@ -1057,6 +1191,9 @@ class MainActivity : Activity() {
                 prevRecognized = cleaned
                 if (deduped.isEmpty()) return
                 val text = sentence(deduped)
+                val via = Variants.viaEnglish(src, dst, text, fastTranslation)
+                val variant = translatorLabel() + " · " + Variants.routeLabel(src, dst, via) + " · " +
+                    asrTag + " · по записи"
                 val translation = translator().translate(text, src, dst, beam = !fastTranslation, viaEnglish = via).trim()
                 if (translation.isEmpty()) return
                 val entry = JSONObject().put("at", startedAt + offsetMs).put("from", code(src)).put("to", code(dst))
@@ -1112,7 +1249,6 @@ class MainActivity : Activity() {
             require(audio.size >= 8_000) { "Фраза слишком короткая, чтобы расслышать её заново." }
             val seconds = audio.size / 16_000.0
             val translator = translator()
-            val via = Variants.viaEnglish(src, dst)
             val seen = mutableSetOf<String>()
             var count = 0
             fun offer(raw: String, label: String) {
@@ -1122,6 +1258,7 @@ class MainActivity : Activity() {
                 val text = sentence(fixRecognized(heard, src))
                 val key = text.lowercase(java.util.Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
                 if (key.isEmpty() || !seen.add(key)) return
+                val via = Variants.viaEnglish(src, dst, text, fastTranslation)
                 val translation = translator.translate(text, src, dst, beam = !fastTranslation, viaEnglish = via).trim()
                 if (translation.isEmpty() || op.cancelled) return
                 val item = JSONObject().put("source", text).put("translation", translation).put("label", label)

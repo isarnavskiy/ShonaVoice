@@ -1,19 +1,18 @@
 ---
-description: Полный контекст проекта ShonaVoice (оффлайн-переводчик шона ⇄ русский для Android), среда обучения на RTX 5070/WSL2, архитектура v1.14.0, проверенные метрики, инварианты и план следующих шагов.
+description: Полный контекст проекта ShonaVoice (оффлайн-переводчик шона ⇄ русский для Android), среда обучения на RTX 5070/WSL2, архитектура v1.19.0, проверенные метрики, инварианты и план следующих шагов.
 ---
 
 # ShonaVoice — Контекст проекта для агента
 
-## 1. Обзор и текущий статус (`v1.14.0`)
+## 1. Обзор и текущий статус (`v1.19.0`)
 
-- **Проект:** **ShonaVoice** — полностью оффлайн голосовой/текстовый/аудио-переводчик **шона ⇄ русский** для Android (ARM64, Android 8.0+).
+- **Проект:** **ShonaVoice** — оффлайн голосовой/текстовый/аудио-переводчик **шона ⇄ русский** для Android (ARM64, Android 8.0+) с опциональным онлайн-усилением через Gemini API (`gemini-helium`, выкл. по умолчанию).
 - **Репозиторий:** `https://github.com/isarnavskiy/ShonaVoice`
 - **Ветки:** `main` и `claude/project-thread-et84m9` — всегда держать синхронизированными (`git branch -f claude/project-thread-et84m9 main && git push origin claude/project-thread-et84m9`).
 - **Автор коммитов:** `git -c user.name="isarnavskiy" -c user.email="ilya.sarnavskiy@gmail.com"`.
-- **Актуальный релиз:** **`v1.14.0`** (`Latest`, коммит `dfa5148`):
+- **Актуальный релиз:** **`v1.19.0`** (`Latest`):
   - Ссылка в 1 клик: `https://github.com/isarnavskiy/ShonaVoice/releases/latest/download/ShonaVoice.apk`
-  - Размер APK: `851,5 МБ` (`892 906 239` байт; −24,8 МБ после удаления `LiteRT-LM`)
-  - SHA-256: `e549c81da7299abfd761c0d56af228ebc277e1e235ebb085469a782bebd225fb`
+  - Размер APK: `~851,7 МБ` (`versionCode = 38`)
 
 ---
 
@@ -25,7 +24,7 @@ description: Полный контекст проекта ShonaVoice (оффла
   - `C:` и `E:` — разделы одного быстрого NVMe SSD 1 ТБ. Тяжёлые кэши и чекпойнты складывать на **`E:`** (`/mnt/e/hf_cache`, `/mnt/e/shona-asr`), **не** на `C:`.
   - `D:` — медленный HDD (не использовать).
   - `F:` — SATA SSD с репозиторием: Windows `F:\Projects\02 Личное\08 Переводчик Шона`, WSL `/mnt/f/Projects/02 Личное/08 Переводчик Шона`, VM `/f/Projects/02 Личное/08 Переводчик Шона`.
-- **WSL2 Ubuntu 24.04:** `.wslconfig` (`memory=12GB`, `swap=40GB`), рабочая папка `~/shona-mt` (`tmux` сессия `train`, симлинк `~/shona-mt/ShonaVoice`).
+- **WSL2 Ubuntu 24.04:** перенесена на быстрый NVMe **`E:\WSL\Ubuntu-24.04`**, `.wslconfig` (`memory=26GB`, `swap=32GB`, `swapFile=E:\\wsl-swap.vhdx`), рабочая папка `~/shona-mt` (отдельный клон `~/shona-mt/ShonaVoice`; после `git pull` копировать `training/scripts/*` в `~/shona-mt/scripts/`).
 - **Окружения Python в WSL2:**
   - `~/venvs/train` — PyTorch CUDA (`cu132`, `sm_120`), `transformers 5.x`, `bitsandbytes` (обучение GPU).
   - `~/venvs/export` — `torch 2.5.1+cpu`, `transformers 4.46.3`, `optimum 1.23.3`, `onnxruntime 1.22.0` (экспорт и проверка ONNX).
@@ -38,26 +37,27 @@ description: Полный контекст проекта ShonaVoice (оффла
 
 ---
 
-## 3. Боевая архитектура приложения (`v1.14.0`)
+## 3. Боевая архитектура приложения (`v1.19.0`)
 
-Приложение очищено от экспериментальных моделей, ИИ-помощника (`Gemma 4 E2B` / `LiteRT-LM` / `AiEditor.kt`), перевода через английский (`pivot`) и лишних голосов. Перевод всегда идёт **напрямую** (`viaEnglish = false`).
+Приложение работает полностью оффлайн (плюс опциональное онлайн-усиление через Gemini Interactions API `v1`, `gemini-helium`, `store: false`, если пользователь сам ввёл API-ключ в настройках). Чистый шона переводится напрямую, а фразы со вставками шонглиша (`SpeechFilter.isShonglish`) при включённой настройке автоматически идут через английский (`sn → en → ru`).
 
-### Состав моделей (`app/src/main/assets/standard-models.json` — 6 пакетов, `1 731,9 МиБ` / `1,82 ГБ`, релиз `test-models`)
-1. **`nllb-1.3b`** (`1,25 ГиБ`) — дообученная `NLLB-200 1.3B v4` INT8 со сжатым словарём (`67 829` токенов).
-2. **`mms-sna-v2`** (`15,2 МБ`, SHA-256 `deaf8c26...`) — дообученный адаптер шона `sna-v2.onnx`; `MmsAsr.kt` копирует его в `models/asr/sna-v2.onnx` рядом с общим встроенным стволом `model.int8.onnx_data` (1,00 ГБ).
-3. **`gigaam-ru`** (`225 МБ`) — распознавание русской речи `GigaAM v3`.
-4. **`piper-ru-irina`** (`72,2 МБ`, вкл. `espeak-ng-data.zip`) и **`piper-ru-dmitri`** (`63,1 МБ`) — русский TTS.
-5. **`whisper-tiny`** (`104 МБ`) — детектор языка речи (русский / шона).
-- **Встроено в APK:** ствол `MMS-1B` (`model.int8.onnx_data`, 1,00 ГБ) и синтез шона `EveryVoice OpenBible`.
+### Состав моделей (`app/src/main/assets/standard-models.json` — 7 пакетов, релиз `test-models`)
+1. **`nllb-1.3b`** (`1,25 ГиБ`, ассеты `nllb-1.3b-v5-*`) — дообученная `NLLB-200 1.3B v5` INT8 (под живую речь и выход `OmniASR`) со сжатым словарём (`67 829` токенов).
+2. **`omniasr-sna-v2`** (`984,5 МиБ`, ассеты `omniasr-1b-v2-*`, Apache 2.0) — основная модель распознавания речи шона `Meta omniASR-CTC-1B-v2 INT8` через встроенный `sherpa-onnx v1.12.29`.
+3. **`mms-sna-v2`** (`15,2 МБ`, SHA-256 `deaf8c26...`) — резервный дообученный адаптер шона `sna-v2.onnx` (используется до докачки `OmniASR` и как «второе мнение» в `rehear`).
+4. **`gigaam-ru`** (`225 МБ`) — распознавание русской речи `GigaAM v3`.
+5. **`piper-ru-irina`** (`72,2 МБ`, вкл. `espeak-ng-data.zip`) и **`piper-ru-dmitri`** (`63,1 МБ`) — русский TTS.
+6. **`whisper-tiny`** (`104 МБ`) — детектор языка речи (русский / шона).
+- **Встроено в APK:** ствол `MMS-1B` (`model.int8.onnx_data`, 1,00 ГБ), синтез шона `EveryVoice OpenBible`, светский частотный словарь шона+шонглиша `app/src/main/resources/asr_language/sna_words.tsv` (`43 159` слов, 564 КБ).
 - **Автоочистка:** `ModelDownloads.kt` (`pruneRetired()`) в фоне удаляет папки снятых с поддержки пакетов (`nllb-600m-int4`, `nllb-600m-int8`, `nllb-1.3b-int4`, `gemma-4-e2b`, `piper-ru-denis`, `piper-ru-ruslan`) из `extra/`.
 
 ### Ключевые файлы Android (`app/src/main/java/dev/nikita/voice/`)
-- `MainActivity.kt` — прямой `translate`/`translateVariants`, импорт аудиофайлов (`.m4a/.ogg/.mp3/.wav/...` + `ACTION_SEND` из WhatsApp), нарезка записей по реальной паузе дыхания (`240 мс` в окне 7–15 с).
-- `MmsAsr.kt` — синхронизация `sna-v2.onnx`, калиброванный вес языкового приора `CtcDecoder`: **`0.15`** для `v2` (против `0.40` для базы), ФВЧ `100 Гц` (`SpeechTrim.kt`).
-- `CtcDecoder.kt` — лучевой декодер, сохраняет цифры `0–9` (`skip` для цифр), использует 4-граммный светский словарь `app/src/main/resources/asr_language/sna.json` (396k светских строк + ~390 слов шонглиша).
-- `SpeechFilter.kt` — `fixShona`: заглавные буквы для топонимов/стран/аббревиатур Зимбабве (включая приставки `ku-/mu-/kwa-/pa-`: `kwarusape → kwaRusape`, `muharare → muHarare`, `kuopc → kuOPC`) и разделение слипшихся цифр (`grad5 → grade 5`, `10km → 10 km`).
-- `Nllb.kt` — читает `piece_count`/`rus`/`sna`/`eng` динамически из `config.json`, `beam=3` + анти-повтор, по умолчанию `viaEnglish = false`.
-- `Variants.kt`, `ModelDownloads.kt`, `app/src/main/assets/{index.html,device.js,standard-models.json}`.
+- `MainActivity.kt` — перевод (прямой + умный авто-`pivot` для шонглиша + опциональный `GeminiOnline`), импорт аудиофайлов (`.m4a/.ogg/.mp3/.wav/...` + `ACTION_SEND` из WhatsApp), нарезка записей в окне 6–12 с по 240-мс паузе после ФВЧ 100 Гц с 450-мс перекрытием, 2-проходное голосование `AsrRover` (`raw + HP100`) для записей, пользовательский глоссарий (`filesDir/glossary.txt`).
+- `SherpaModels.kt` — `GigaAM`, `Piper`, `Whisper tiny` и `OmniASR 1B v2` (с выгрузкой `ModelCache /asr/` перед загрузкой `OmniASR`, чтобы две 1-ГБ ASR-модели не сидели в ОЗУ одновременно, и адаптивным ФВЧ `SpeechTrim.shouldHighPass`).
+- `ShonaLexicon.kt` + `AsrRover.kt` — расклейка слипшихся OOV-слов `OmniASR` (`0,17%` на чистом шона, `WER 56,99% → 46,11%`) и выравнивание/голосование `ROVER ×2` (`WER → 44,56%`).
+- `SpeechFilter.kt` — `fixShona` (бесколлизионные фонетические правки шонглиша + топонимы + `ShonaLexicon.splitGlued`), `isShonglish`, `dedupeOverlap`, пользовательский глоссарий (`setGlossary`/`applyGlossary`).
+- `GeminiOnline.kt` — опциональный клиент Gemini Interactions API (`v1`, `gemini-helium`, `store: false`, текст и inline-аудио до 14 МБ).
+- `MmsAsr.kt`, `CtcDecoder.kt`, `SpeechTrim.kt`, `Nllb.kt`, `Variants.kt`, `ModelDownloads.kt`, `app/src/main/assets/{index.html,device.js,standard-models.json}`.
 
 ---
 

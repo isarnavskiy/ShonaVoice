@@ -20,6 +20,7 @@ internal object Variants {
     private val RUSSIAN_VOICES = setOf("piper-ru-irina", "piper-ru-dmitri")
 
     @Volatile var russianVoice = DEFAULT_RUSSIAN_VOICE
+    @Volatile var autoPivotShonglish = true
     val translator: String = DEFAULT_TRANSLATOR
 
     fun update(settings: JSONObject) {
@@ -27,8 +28,14 @@ internal object Variants {
             .takeIf { it in RUSSIAN_VOICES } ?: DEFAULT_RUSSIAN_VOICE
     }
 
-    /** Translation always runs directly with the fine-tuned NLLB 1.3B v5 model. */
-    fun viaEnglish(src: String, dst: String): Boolean = false
+    /**
+     * Direct translation is used by default on pure Shona (faster and stronger on FLEURS/NTREX).
+     * When [autoPivotShonglish] is enabled and [fast] is off, Shona -> Russian phrases with clear
+     * English Shonglish insertions route through English (sn -> en -> ru).
+     */
+    fun viaEnglish(src: String, dst: String, text: String = "", fast: Boolean = false): Boolean =
+        src == "sna" && dst == "rus" && !fast && autoPivotShonglish && text.isNotEmpty() && SpeechFilter.isShonglish(text)
 
-    fun routeLabel(src: String, dst: String, viaEnglish: Boolean = false): String = "напрямую"
+    fun routeLabel(src: String, dst: String, viaEnglish: Boolean = false): String =
+        if (viaEnglish) "через англ." else "напрямую"
 }

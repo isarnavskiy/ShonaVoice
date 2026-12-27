@@ -347,6 +347,43 @@ if (!Promise.prototype.finally) {
       recentTranslations.clear();
       return typeof native.glossarySave === 'function' ? native.glossarySave(text || '') : 0;
     },
+    setAutoPivot(enabled) {
+      if (typeof native.setAutoPivot === 'function') native.setAutoPivot(!!enabled);
+      recentTranslations.clear();
+    },
+    onlineStatus() {
+      if (typeof native.onlineStatus !== 'function') return { hasKey: false, masked: '', autoOnline: false, model: '' };
+      try {
+        return JSON.parse(native.onlineStatus());
+      } catch (_unused) {
+        return { hasKey: false, masked: '', autoOnline: false, model: '' };
+      }
+    },
+    onlineSaveKey(key) {
+      recentTranslations.clear();
+      if (typeof native.onlineSaveKey !== 'function') return { hasKey: false, masked: '', autoOnline: false, model: '' };
+      try {
+        return JSON.parse(native.onlineSaveKey(key || ''));
+      } catch (_unused) {
+        return { hasKey: false, masked: '', autoOnline: false, model: '' };
+      }
+    },
+    setAutoOnline(enabled) {
+      if (typeof native.setAutoOnline === 'function') native.setAutoOnline(!!enabled);
+      recentTranslations.clear();
+    },
+    enhanceOnline(text, from, to, recording, signal) {
+      if (typeof native.enhanceOnline !== 'function') return null;
+      return request(id => native.enhanceOnline(id, text || '', from || 'sn', to || 'ru', recording || ''), null, signal).promise.then(raw => JSON.parse(raw));
+    },
+    retranslateOnline(recording, onEvent, signal, from) {
+      if (typeof native.retranslateOnline !== 'function') return null;
+      return request(id => native.retranslateOnline(id, recording, from || ''), (type, value) => {
+        try {
+          if (onEvent) onEvent(type, JSON.parse(value));
+        } catch (_unused) {}
+      }, signal).promise;
+    },
     receive(event) {
       if (event.type === 'downloads') {
         try {
